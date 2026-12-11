@@ -1,0 +1,27 @@
+"""Gemini models aur fallback chain.
+
+Pehle main model (Flash) try hota hai. Agar woh fail ho (jaise 429 =
+"aaj ki ya is minute ki limit khatam"), to sasta model (Flash-Lite) try hota hai.
+Model ke naam config se aate hain, taaki Google naam badle to sirf .env badle.
+"""
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.runnables import Runnable
+from langchain_google_genai import ChatGoogleGenerativeAI
+
+from app.config import Settings
+
+
+def _gemini(settings: Settings, model: str) -> BaseChatModel:
+    return ChatGoogleGenerativeAI(
+        model=model,
+        api_key=settings.gemini_api_key.get_secret_value(),
+        max_retries=2,  # thoda ruk ke 2 baar aur try; phir fallback
+        timeout=settings.llm_timeout_seconds,
+    )
+
+
+def build_chat_model(settings: Settings) -> Runnable:
+    primary = _gemini(settings, settings.gemini_model)
+    fallback = _gemini(settings, settings.gemini_fallback_model)
+    return primary.with_fallbacks([fallback])
