@@ -76,3 +76,45 @@ class SearchResponse(BaseModel):
 class DocsStatus(BaseModel):
     enabled: bool
     reason: str | None = None
+
+
+# --- Phase 2: eval (20 sawaal) ---
+
+
+class EvalQuestionOut(BaseModel):
+    id: int
+    kind: str
+    question: str
+
+
+class EvalList(BaseModel):
+    total: int
+    docs_enabled: bool
+    web_enabled: bool
+    questions: list[EvalQuestionOut]
+
+
+class EvalRunRequest(BaseModel):
+    start: int = Field(default=0, ge=0)
+    count: int = Field(default=4, ge=1, le=5)
+
+
+class EvalResultOut(BaseModel):
+    id: int
+    kind: str
+    question: str
+    route: str
+    expected_route: str
+    passed: bool
+    problems: list[str]
+    answer: str
+    sources: list[dict]
+
+
+class EvalRunResponse(BaseModel):
+    total: int
+    start: int
+    sample_pdf_status: str | None = None  # ready = eval-sample.pdf taiyaar
+    docs_enabled: bool
+    web_enabled: bool
+    results: list[EvalResultOut]

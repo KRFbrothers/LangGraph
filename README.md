@@ -11,7 +11,7 @@ Ek single-user personal AI agent. Free tier par chalta hai:
 - Sirf owner (tum) use kar sakte ho: `X-API-Key` header, ya Google login se mila token.
 - Roz ki LLM calls ki apni limit (default 200), taaki free quota cross na ho.
 
-Abhi NAHI hai (baad ke phases): Telegram bot, web search, Gmail/Calendar morning brief, tasks DB, GitHub Actions jobs.
+Abhi NAHI hai (baad ke phases): Telegram bot, Gmail/Calendar morning brief, tasks DB, GitHub Actions jobs.
 Dua AI alag app hai; ye repo usse nahi chhoota.
 
 ## Phase 2: PDF upload aur search
@@ -34,6 +34,31 @@ Setup (ek baar):
 3. Cloud Run mein `SUPABASE_URL` aur `SUPABASE_SECRET_KEY` daalo (Variables & Secrets). Chat mein kabhi paste mat karo.
 4. Bucket aur tables app khud banata hai.
 
+## Phase 2 (aage): web search + router + 20 sawaalon ka test
+
+- **Web search**: Tavily API se. Free plan: 1000 credits har mahine, card nahi chahiye,
+  har "basic" search = 1 credit (Tavily ke pricing aur docs pages, 12 Dec 2026 ko dekha).
+  Card nahi hai, to limit khatam hone par Tavily sirf error deta hai, bill nahi.
+  App apni taraf se bhi roz max 30 web search karta hai (`DAILY_WEB_SEARCH_LIMIT`).
+- **Router**: har sawaal par pehle rules chalte hain (koi Gemini call nahi):
+  - `/pdf sawaal`, `/web sawaal`, `/dono sawaal` likho to wahi jagah.
+  - "pdf", "document", "meri report" jaise shabd -> PDF. "latest", "news", "internet",
+    "web par", "mausam", "price" -> web. Dono tarah ke shabd -> dono jagah.
+  - "namaste", "thanks" -> seedha jawab, koi search nahi.
+  - Kuch saaf na ho to Gemini khud chunta hai ki PDF ya web search chahiye (auto).
+- Jawab mein source: PDF se "(file.pdf, page 3)", web se "(source: https://...)".
+  PDF mein na mile to "docs mein nahi mila", web par na mile to "web par nahi mila".
+- **20 sawaalon ka test**: web page par "Test chalao" button. Ye `app/evals/questions.json`
+  ke 20 sawaal live agent se poochhta hai aur pass/fail dikhata hai. Pehli baar ek
+  kaalpanik PDF `eval-sample.pdf` upload hoti hai. Kharcha lagbhag 25-30 Gemini calls aur 7 Tavily credits.
+  Endpoints: `GET /v1/evals`, `POST /v1/evals/run`.
+
+Setup (ek baar):
+1. tavily.com par free account banao, dashboard se API key copy karo (`tvly-...` se shuru).
+2. Cloud Run > service > Edit & deploy new revision > Variables & Secrets mein
+   `TAVILY_API_KEY` naam se daalo. Chat mein kabhi paste mat karo.
+3. Key na ho to sirf web search band rehta hai; chat aur PDF chalte rehte hain.
+
 ## Folder structure
 
 ```
@@ -42,7 +67,10 @@ app/
   config.py          Saari settings (env vars se)
   api/               Endpoints: threads, streaming, Google login
   auth/owner.py      API key, Google token aur JWT check
-  graph/             LangGraph: state + graph (load_context -> chat -> save_memory)
+  graph/             LangGraph: state, graph, router, research, tools
+  web/search.py      Tavily web search
+  rag/               PDF: extract, chunk, embed, storage, search
+  evals/             20 test sawaal + kaalpanik eval-sample.pdf + runner
   llm/               Gemini model (fallback ke saath) + daily limit counter
   db/pool.py         Supabase Postgres connection pool
   static/index.html  Chhota test chat page
@@ -57,6 +85,8 @@ Dockerfile           Ek hi image, Render/Oracle/Cloud Run sab par
 - **Store**: long-term memory, jaise "meri chai bina cheeni". Thread badalne par bhi yaad rehta hai.
 - **SSE**: server ek hi response mein thoda thoda text bhejta hai, isliye jawab type hota hua dikhta hai.
 - **JWT**: ek signed token. Google login ke baad milta hai, phir har request mein bhejte ho.
+- **Router**: ek "chauraha" jo sawaal dekh kar raasta chunta hai: PDF, web, dono, ya seedha jawab.
+- **Eval**: pehle se tay sawaal aur unke sahi jawab, taaki har change ke baad check ho ki agent bigda to nahi.
 
 ## Step 1: Local par chalao (tumhare computer par)
 
