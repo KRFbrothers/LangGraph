@@ -7,6 +7,7 @@ Model ke naam config se aate hain, taaki Google naam badle to sirf .env badle.
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import Runnable
+from langchain_core.tools import BaseTool
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 from app.config import Settings
@@ -21,7 +22,10 @@ def _gemini(settings: Settings, model: str) -> BaseChatModel:
     )
 
 
-def build_chat_model(settings: Settings) -> Runnable:
+def build_chat_model(settings: Settings, tools: list[BaseTool] | None = None) -> Runnable:
+    """tools diye to dono models (main + fallback) ko tools ki list milti hai."""
     primary = _gemini(settings, settings.gemini_model)
     fallback = _gemini(settings, settings.gemini_fallback_model)
+    if tools:
+        return primary.bind_tools(tools).with_fallbacks([fallback.bind_tools(tools)])
     return primary.with_fallbacks([fallback])

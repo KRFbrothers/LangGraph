@@ -10,3 +10,6 @@ psycopg-pool~=3.3.4
 google-auth~=2.63
 requests~=2.34
 PyJWT~=2.15
+httpx~=0.29
+pypdf~=7.3
+python-multipart~=0.0.34

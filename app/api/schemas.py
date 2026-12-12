@@ -32,3 +32,47 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in_minutes: int
+
+
+# --- Phase 2: PDFs ---
+
+
+class DocumentOut(BaseModel):
+    id: str
+    filename: str
+    status: Literal["processing", "ready", "failed", "no_text"]
+    error: str | None = None
+    page_count: int | None = None
+    chunk_count: int = 0
+    size_bytes: int
+
+
+class UploadResponse(BaseModel):
+    document: DocumentOut
+    duplicate: bool = False  # True = ye file pehle se thi, dobara process nahi hui
+
+
+class DocumentList(BaseModel):
+    documents: list[DocumentOut]
+
+
+class SearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+    k: int = Field(default=5, ge=1, le=20)
+
+
+class SearchHitOut(BaseModel):
+    document_id: str
+    filename: str
+    page: int
+    text: str
+    score: float
+
+
+class SearchResponse(BaseModel):
+    hits: list[SearchHitOut]
+
+
+class DocsStatus(BaseModel):
+    enabled: bool
+    reason: str | None = None
