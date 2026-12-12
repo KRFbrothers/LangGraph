@@ -21,42 +21,8 @@ from app.rag.repo import DocumentRecord, SearchHit, storage_path_for
 
 
 # ---------- PDF ----------
-def make_pdf(pages: list[str]) -> bytes:
-    """Har string ek page. Asli PDF banata hai jo pypdf padh sake."""
-    objs: list[bytes] = []
-    n = len(pages)
-    page_ids = [3 + i * 2 for i in range(n)]
-    font_id = 3 + n * 2
-    objs.append(b"<< /Type /Catalog /Pages 2 0 R >>")
-    kids = " ".join(f"{p} 0 R" for p in page_ids)
-    objs.append(f"<< /Type /Pages /Kids [{kids}] /Count {n} >>".encode())
-    for i, text in enumerate(pages):
-        content_id = page_ids[i] + 1
-        objs.append(
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-            f"/Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {content_id} 0 R >>".encode()
-        )
-        lines = []
-        y = 740
-        for line in text.split("\n"):
-            safe = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-            lines.append(f"BT /F1 11 Tf 40 {y} Td ({safe}) Tj ET")
-            y -= 14
-        stream = "\n".join(lines).encode("latin-1")
-        objs.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
-    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
-
-    out = bytearray(b"%PDF-1.4\n")
-    offsets = []
-    for i, body in enumerate(objs, start=1):
-        offsets.append(len(out))
-        out += f"{i} 0 obj\n".encode() + body + b"\nendobj\n"
-    xref = len(out)
-    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
-    for off in offsets:
-        out += f"{off:010d} 00000 n \n".encode()
-    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
-    return bytes(out)
+# PDF banane wala helper ab app/evals/sample.py mein hai (eval bhi use karta hai).
+from app.evals.sample import make_pdf  # noqa: E402,F401
 
 
 # ---------- Embedder ----------
@@ -185,3 +151,20 @@ class ScriptedChatModel(BaseChatModel):
         self.seen.append(list(messages))
         msg = self.replies.pop(0)
         return ChatResult(generations=[ChatGeneration(message=msg)])
+
+
+# ---------- Web search ----------
+class FakeWeb:
+    """Tavily ki jagah: har query par ek nakli link."""
+
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+        self.queries: list[str] = []
+
+    async def search(self, query: str):
+        from app.web.search import WebHit, WebSearchError
+
+        self.queries.append(query)
+        if self.fail:
+            raise WebSearchError("Tavily ki is mahine ki free limit poori ho gayi.")
+        return [WebHit(title="Example news", url="https://example.com/news", text=f"web par: {query}", score=0.8)]

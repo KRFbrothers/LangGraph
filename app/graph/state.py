@@ -15,6 +15,12 @@ class AgentState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     user_context: dict  # Store se aayi preferences/facts (har turn overwrite)
     client: str  # web / android / telegram / api / job
+    # --- Phase 2 router + research (har turn overwrite) ---
+    route: str  # pdf / web / both / chat / auto
+    route_reason: str  # router ne kyun chuna (eval aur logs ke liye)
+    research_query: str  # search ke liye sawaal (command hata kar)
+    research_text: str  # search results ka text, jo model padhta hai
+    sources: list[dict]  # kaunsi PDF ka page / kaunsa link mila
 
 
 @dataclass

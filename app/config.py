@@ -58,6 +58,20 @@ class Settings(BaseSettings):
     def docs_enabled(self) -> bool:
         return bool(self.supabase_url.strip() and self.supabase_secret_key.get_secret_value().strip())
 
+    # --- Phase 2: web search (Tavily) + router ---
+    # Khaali = web search band, baaki sab (chat, PDF) pehle jaisa.
+    # tavily.com par free account > API key (tvly-...). Ye SECRET hai.
+    tavily_api_key: SecretStr = SecretStr("")
+    web_search_max_results: int = 5
+    # Free plan: 1000 credits/mahina, basic search = 1 credit. 30/din x 31 = 930.
+    # Counter memory mein hai (server restart par 0), isliye Tavily ki apni
+    # limit asli rok hai. Free plan par card nahi, to limit paar = sirf error, bill nahi.
+    daily_web_search_limit: int = 30
+
+    @property
+    def web_enabled(self) -> bool:
+        return bool(self.tavily_api_key.get_secret_value().strip())
+
     # --- Phase 3 (abhi use nahi hota) ---
     # Morning brief mein emails ka kitna hissa Gemini ko jaaye.
     # none = bilkul nahi, subject = sirf subject + sender,

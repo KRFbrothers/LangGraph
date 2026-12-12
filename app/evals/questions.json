@@ -1,0 +1,25 @@
+{
+  "about": "20 sawaal: router sahi jagah bheje, aur jawab mein sahi source ho. PDF wale sawaal eval-sample.pdf (Project Mango, kaalpanik) par hain. Har change ke baad chalao.",
+  "questions": [
+    {"id": 1, "kind": "pdf", "question": "Meri PDF mein Project Mango ka total budget kitna hai?", "route": "pdf", "pdf_page": 1, "expect_all": ["12 lakh", "eval-sample.pdf", "page 1"]},
+    {"id": 2, "kind": "pdf", "question": "Project Mango ki launch date kya hai? meri pdf dekh ke batao", "route": "pdf", "pdf_page": 2, "expect_all": ["15 march", "eval-sample.pdf", "page 2"]},
+    {"id": 3, "kind": "pdf", "question": "Document mein Project Mango ka team lead kaun hai?", "route": "pdf", "pdf_page": 3, "expect_all": ["imran", "eval-sample.pdf", "page 3"]},
+    {"id": 4, "kind": "pdf", "question": "/pdf Project Mango ke editor ka naam kya hai?", "route": "pdf", "pdf_page": 3, "expect_all": ["sana", "eval-sample.pdf", "page 3"]},
+    {"id": 5, "kind": "pdf", "question": "Meri report mein Project Mango ka sabse bada risk kya likha hai?", "route": "pdf", "pdf_page": 4, "expect_all": ["barish", "eval-sample.pdf", "page 4"]},
+    {"id": 6, "kind": "pdf", "question": "Project Mango pdf mein backup plan kya hai?", "route": "pdf", "pdf_page": 4, "expect_all": ["indoor", "eval-sample.pdf", "page 4"]},
+    {"id": 7, "kind": "pdf", "question": "Project Mango ka pehla teaser kab aayega? pdf se batao", "route": "pdf", "pdf_page": 2, "expect_all": ["1 february", "eval-sample.pdf", "page 2"]},
+    {"id": 8, "kind": "pdf", "question": "Document ke hisaab se Project Mango mein editing ke liye kitna budget hai?", "route": "pdf", "pdf_page": 1, "expect_all": ["5 lakh", "eval-sample.pdf", "page 1"]},
+    {"id": 9, "kind": "not_in_docs", "question": "Meri pdf mein Project Mango ka music director kaun hai?", "route": "pdf", "expect_any": ["docs mein nahi mila"]},
+    {"id": 10, "kind": "not_in_docs", "question": "/pdf Project Mango ki shooting kis camera model se hogi?", "route": "pdf", "expect_any": ["docs mein nahi mila"]},
+    {"id": 11, "kind": "not_in_docs", "question": "Document mein Project Mango ke poster ka colour kya decide hua?", "route": "pdf", "expect_any": ["docs mein nahi mila"]},
+    {"id": 12, "kind": "web", "question": "AI ki latest news kya hai? 3 points mein batao", "route": "web", "web_source": true, "expect_any": ["http"]},
+    {"id": 13, "kind": "web", "question": "/web LangGraph ka latest version kaunsa hai?", "route": "web", "web_source": true, "expect_any": ["http"]},
+    {"id": 14, "kind": "web", "question": "Internet par dekho, Lucknow ka mausam July mein kaisa rehta hai?", "route": "web", "web_source": true, "expect_any": ["http"]},
+    {"id": 15, "kind": "web", "question": "Tavily search API ka free plan kitne credits deta hai? online check karo", "route": "web", "web_source": true, "expect_any": ["http"]},
+    {"id": 16, "kind": "web", "question": "Gemini embedding model ke baare mein latest jaankari do", "route": "web", "web_source": true, "expect_any": ["http"]},
+    {"id": 17, "kind": "both", "question": "/dono Project Mango ki launch date kya hai, aur web par dekho us mahine India mein koi bada festival hai kya?", "route": "both", "pdf_page": 2, "web_source": true, "expect_all": ["15 march", "eval-sample.pdf"], "expect_any": ["http"]},
+    {"id": 18, "kind": "both", "question": "Meri pdf mein Project Mango ka risk kya hai, aur web par dekho Lucknow mein July mein kitni barish hoti hai", "route": "both", "pdf_page": 4, "web_source": true, "expect_all": ["barish", "eval-sample.pdf"], "expect_any": ["http"]},
+    {"id": 19, "kind": "chat", "question": "Namaste", "route": "chat", "expect_none": ["http", ".pdf"]},
+    {"id": 20, "kind": "auto", "question": "Ek line mein batao LangGraph kya hai", "route": "auto"}
+  ]
+}

@@ -7,7 +7,10 @@ Server start hote hi (lifespan):
 4. Phase 2: PDF feature taiyaar karo (rag tables + Storage bucket). Kuch bhi
    missing ho (jaise pgvector off ya Supabase key nahi), to sirf PDF feature
    band hota hai; chat pehle jaisa chalta hai.
-5. Graph compile karo
+5. Phase 2: web search (Tavily) taiyaar karo. TAVILY_API_KEY na ho to sirf
+   web search band; chat aur PDF chalte rahenge.
+6. Graph compile karo (router + research ke saath), aur ek eval graph jo
+   chat history save nahi karta (20 sawaalon ke test ke liye).
 
 Tests mein graph (aur docs) bahar se diya jaata hai, tab DB touch nahi hota.
 """
@@ -21,7 +24,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 
-from app.api import routes_auth, routes_docs, routes_threads
+from app.api import routes_auth, routes_docs, routes_evals, routes_threads
 from app.config import Settings, get_settings
 from app.llm.rate_limit import DailyCounter
 
@@ -32,6 +35,7 @@ log = logging.getLogger(__name__)
 DOCS_OFF_NO_CONFIG = (
     "PDF feature band hai: Cloud Run mein SUPABASE_URL aur SUPABASE_SECRET_KEY daalo."
 )
+WEB_OFF_NO_CONFIG = "Web search band hai: Cloud Run mein TAVILY_API_KEY daalo."
 
 
 async def _setup_docs(settings: Settings, pool, http_client):
@@ -82,7 +86,9 @@ async def _setup_docs(settings: Settings, pool, http_client):
     return docs, None
 
 
-def create_app(settings: Settings | None = None, graph=None, docs=None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, graph=None, docs=None, eval_graph=None, web_enabled=False
+) -> FastAPI:
     settings = settings or get_settings()
 
     @asynccontextmanager
@@ -91,8 +97,10 @@ def create_app(settings: Settings | None = None, graph=None, docs=None) -> FastA
         app.state.counter = DailyCounter(limit=settings.daily_llm_call_limit)
         if graph is not None:
             app.state.graph = graph
+            app.state.eval_graph = eval_graph
             app.state.docs = docs
             app.state.docs_disabled_reason = None if docs else DOCS_OFF_NO_CONFIG
+            app.state.web_enabled = web_enabled
             yield
             return
 
@@ -103,8 +111,10 @@ def create_app(settings: Settings | None = None, graph=None, docs=None) -> FastA
 
         from app.db.pool import ensure_schema, make_pool
         from app.graph.main_graph import build_graph
-        from app.graph.tools import make_docs_tool
+        from app.graph.research import Researcher
+        from app.graph.tools import make_docs_tool, make_web_tool
         from app.llm.models import build_chat_model
+        from app.web.search import TavilySearch
 
         pool = make_pool(settings)
         await pool.open()
@@ -119,26 +129,58 @@ def create_app(settings: Settings | None = None, graph=None, docs=None) -> FastA
             app.state.docs, app.state.docs_disabled_reason = await _setup_docs(
                 settings, pool, http_client
             )
-            tools = [make_docs_tool(app.state.docs.search_as_text)] if app.state.docs else []
-            app.state.graph = build_graph(
-                build_chat_model(settings),
-                app.state.counter,
-                checkpointer=checkpointer,
-                store=store,
-                max_history_messages=settings.max_history_messages,
-                tools=tools,
-                tools_model=build_chat_model(settings, tools) if tools else None,
-                max_tool_rounds=settings.max_tool_rounds,
+            web = None
+            if settings.web_enabled:
+                web = TavilySearch(
+                    settings.tavily_api_key.get_secret_value().strip(),
+                    http_client,
+                    DailyCounter(limit=settings.daily_web_search_limit),
+                    max_results=settings.web_search_max_results,
+                )
+                log.info("Web search ready (Tavily)")
+            else:
+                log.info(WEB_OFF_NO_CONFIG)
+            app.state.web_enabled = web is not None
+            researcher = Researcher(
+                app.state.docs,
+                web,
+                docs_off_reason=app.state.docs_disabled_reason or DOCS_OFF_NO_CONFIG,
+                web_off_reason=WEB_OFF_NO_CONFIG,
             )
+            tools = []
+            if researcher.docs_on:
+                tools.append(make_docs_tool(researcher.search_pdfs))
+            if researcher.web_on:
+                tools.append(make_web_tool(researcher.search_web))
+            chat_model = build_chat_model(settings)
+            tools_model = build_chat_model(settings, tools) if tools else None
+
+            def _graph(checkpointer_):
+                return build_graph(
+                    chat_model,
+                    app.state.counter,
+                    checkpointer=checkpointer_,
+                    store=store,
+                    max_history_messages=settings.max_history_messages,
+                    tools=tools,
+                    tools_model=tools_model,
+                    max_tool_rounds=settings.max_tool_rounds,
+                    researcher=researcher,
+                )
+
+            app.state.graph = _graph(checkpointer)
+            # Eval ke liye: same graph, par chat history save nahi hoti.
+            app.state.eval_graph = _graph(None)
             yield
         finally:
             await http_client.aclose()
             await pool.close()
 
-    app = FastAPI(title="Fareed ka personal agent", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Fareed ka personal agent", version="0.3.0", lifespan=lifespan)
     app.include_router(routes_threads.router)
     app.include_router(routes_auth.router)
     app.include_router(routes_docs.router)
+    app.include_router(routes_evals.router)
 
     @app.get("/health")
     async def health() -> dict:

@@ -61,7 +61,7 @@ async def test_tool_rounds_are_capped():
     assert out["messages"][-1].content == "docs mein nahi mila"
     # aakhri call bina tools ke: tool results system prompt mein, history mein tool messages nahi
     final_call = model.seen[-1]
-    assert "PDF search ke results" in final_call[0].content
+    assert "PDF/web search ke results" in final_call[0].content
     assert not any(isinstance(m, ToolMessage) for m in final_call)
 
 

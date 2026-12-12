@@ -16,6 +16,11 @@
   #docList { list-style: none; padding: 0; margin: 8px 0 0; }
   #docList li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid #eee; }
   .muted { color: #666; font-size: 0.9em; }
+  #evals { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin-top: 16px; }
+  #evalList { list-style: none; padding: 0; margin: 8px 0 0; }
+  #evalList li { padding: 6px 0; border-bottom: 1px solid #eee; }
+  .pass { color: #1b7f3a; font-weight: 600; }
+  .fail { color: #b00020; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -41,6 +46,17 @@
   <div id="uploadMsg" class="muted"></div>
   <ul id="docList"></ul>
   <p class="muted">Upload ke baad chat mein poochho, jaise: "meri report mein budget kitna likha hai?"</p>
+  <p class="muted">Kahan dhoondhna hai, khud bhi bata sakte ho: <b>/pdf</b> sawaal, <b>/web</b> sawaal, <b>/dono</b> sawaal.</p>
+</section>
+<section id="evals">
+  <strong>Test: 20 sawaal</strong>
+  <span id="evalNote" class="muted"></span>
+  <p class="muted">Ye button 20 test sawaal chalata hai aur batata hai kaunsa pass, kaunsa fail.
+    Kharcha: lagbhag 25-30 Gemini calls aur 7 Tavily credits. Pehli baar "eval-sample.pdf" upload hogi
+    (Meri PDFs mein dikhegi). Poora test 3-5 minute le sakta hai, page band mat karna.</p>
+  <p><button id="runEval">Test chalao</button></p>
+  <div id="evalSummary"></div>
+  <ul id="evalList"></ul>
 </section>
 <script>
 const log = document.getElementById('log');
@@ -169,6 +185,47 @@ document.getElementById('uploadBtn').onclick = async () => {
   loadDocs();
 };
 if (keyInput.value) loadDocs();
+
+// ---------- Phase 2: 20 sawaalon ka test ----------
+const evalList = document.getElementById('evalList');
+const evalSummary = document.getElementById('evalSummary');
+const evalNote = document.getElementById('evalNote');
+document.getElementById('runEval').onclick = async () => {
+  const btn = document.getElementById('runEval');
+  const key = { 'Content-Type': 'application/json', 'X-API-Key': keyInput.value.trim() };
+  const info = await fetch('/v1/evals', { headers: key });
+  if (!info.ok) { evalSummary.textContent = 'Test shuru nahi hua: ' + info.status + (info.status === 401 ? ' (key check karo)' : ''); return; }
+  const { total, docs_enabled, web_enabled } = await info.json();
+  evalNote.textContent = ` PDF: ${docs_enabled ? 'on' : 'band'}, Web: ${web_enabled ? 'on' : 'band'}`;
+  btn.disabled = true; evalList.innerHTML = '';
+  let passed = 0, done = 0;
+  for (let start = 0; start < total; start += 4) {
+    evalSummary.textContent = `Chal raha hai… ${done}/${total}`;
+    const r = await fetch('/v1/evals/run', { method: 'POST', headers: key, body: JSON.stringify({ start, count: 4 }) });
+    if (!r.ok) { evalSummary.textContent = `Beech mein ruk gaya (status ${r.status}) ${done}/${total} ke baad.`; btn.disabled = false; return; }
+    const body = await r.json();
+    for (const x of body.results) {
+      done++; if (x.passed) passed++;
+      const li = document.createElement('li');
+      const head = document.createElement('div');
+      const mark = document.createElement('span');
+      mark.className = x.passed ? 'pass' : 'fail'; mark.textContent = x.passed ? 'PASS ' : 'FAIL ';
+      head.append(mark, document.createTextNode(`#${x.id} [${x.route || '-'}] ${x.question}`));
+      const ans = document.createElement('div');
+      ans.className = 'muted'; ans.textContent = 'Jawab: ' + (x.answer || '(khaali)');
+      li.append(head, ans);
+      if (x.problems.length) {
+        const p = document.createElement('div');
+        p.className = 'fail'; p.textContent = 'Dikkat: ' + x.problems.join('; ');
+        li.append(p);
+      }
+      evalList.appendChild(li);
+    }
+  }
+  evalSummary.textContent = `Result: ${passed}/${total} pass.`;
+  btn.disabled = false;
+  loadDocs();
+};
 </script>
 </body>
 </html>
