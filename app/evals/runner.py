@@ -98,12 +98,16 @@ async def ensure_sample_pdf(docs) -> str:
     return result.document.status
 
 
-async def run_one(graph, q: dict[str, Any]) -> EvalResult:
+async def run_one(graph, q: dict[str, Any], *, recursion_limit: int | None = None) -> EvalResult:
     res = EvalResult(id=q["id"], kind=q["kind"], question=q["question"], expected_route=q["route"])
+    config: dict[str, Any] = {"configurable": {"thread_id": f"eval-{q['id']}"}}
+    if recursion_limit is not None:
+        # Chat jaisi hi rok: graph loop mein phase to yahin ruk jaaye.
+        config["recursion_limit"] = recursion_limit
     try:
         out = await graph.ainvoke(
             {"messages": [HumanMessage(content=q["question"])], "client": "api"},
-            {"configurable": {"thread_id": f"eval-{q['id']}"}},
+            config,
             context=Context(),
         )
     except Exception as exc:  # noqa: BLE001 - ek sawaal fail ho to baaki chalein
@@ -120,6 +124,8 @@ async def run_one(graph, q: dict[str, Any]) -> EvalResult:
     return res
 
 
-async def run_batch(graph, questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+async def run_batch(
+    graph, questions: list[dict[str, Any]], *, recursion_limit: int | None = None
+) -> list[dict[str, Any]]:
     """Ek-ek karke chalao (ek saath nahi), taaki Gemini ki per-minute limit na tute."""
-    return [asdict(await run_one(graph, q)) for q in questions]
+    return [asdict(await run_one(graph, q, recursion_limit=recursion_limit)) for q in questions]

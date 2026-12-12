@@ -4,7 +4,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from app.graph.main_graph import build_graph, build_history
 from app.graph.state import Context
 from app.graph.tools import DOCS_TOOL_NAME, make_docs_tool
-from app.llm.rate_limit import DailyCounter
+from app.llm.rate_limit import InMemoryDailyCounter
 from tests.fakes import ScriptedChatModel
 
 CFG = {"configurable": {"thread_id": "t-tools"}}
@@ -22,7 +22,7 @@ def make(replies, searches, max_rounds=2):
         return "[Source 1: report.pdf, page 2, match 0.91]\nTotal budget 5 lakh hai"
 
     model = ScriptedChatModel(replies=list(replies), seen=[])
-    counter = DailyCounter(limit=100)
+    counter = InMemoryDailyCounter(limit=100)
     graph = build_graph(
         model,
         counter,

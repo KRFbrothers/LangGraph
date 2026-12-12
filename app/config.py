@@ -37,6 +37,11 @@ class Settings(BaseSettings):
 
     # --- Chat ---
     max_history_messages: int = 20
+    # Ek run mein graph ke max kitne steps. Loop mein phas jaaye to yahin ruk
+    # jaata hai (free quota bachta hai). Abhi sabse lamba raasta ~8 steps:
+    # load_context, router, chat, tools, chat, tools, chat, save_memory.
+    # MAX_TOOL_ROUNDS badhao to ise bhi badhao (har round = 2 steps).
+    graph_recursion_limit: int = 12
 
     # --- Phase 2: PDF upload + search ---
     # Dono khaali = PDF feature band rahega, chat pehle jaisa chalega.
@@ -75,8 +80,9 @@ class Settings(BaseSettings):
     tavily_api_key: SecretStr = SecretStr("")
     web_search_max_results: int = 5
     # Free plan: 1000 credits/mahina, basic search = 1 credit. 30/din x 31 = 930.
-    # Counter memory mein hai (server restart par 0), isliye Tavily ki apni
-    # limit asli rok hai. Free plan par card nahi, to limit paar = sirf error, bill nahi.
+    # Ginti DB (daily_usage table) mein hai, restart par bhi bachi rehti hai.
+    # Tavily ki apni limit phir bhi asli rok hai. Free plan par card nahi,
+    # to limit paar = sirf error, bill nahi.
     daily_web_search_limit: int = 30
 
     @property
