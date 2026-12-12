@@ -79,6 +79,18 @@ function headers() {
   return { 'Content-Type': 'application/json', 'X-API-Key': keyInput.value.trim() };
 }
 
+// Model ke jawab mein **bold** jaise nishaan aate hain. Unhe bold text mein badlo.
+// Pehle saara HTML escape hota hai, isliye jawab ka koi bhi text page mein code nahi ban sakta.
+function renderMd(text) {
+  const esc = String(text)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  return esc
+    .replace(/^#{1,6}\s+(.+)$/gm, '<strong>$1</strong>')
+    .replace(/^(\s*)[*-]\s+/gm, '$1• ')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
+}
+
 function add(cls, text) {
   const d = document.createElement('div');
   d.className = cls; d.textContent = text; log.appendChild(d);
@@ -108,6 +120,7 @@ document.getElementById('f').onsubmit = async (e) => {
   const bot = add('bot', 'Soch raha hai…');
   bot.style.opacity = 0.6;
   let gotText = false;
+  let botText = '';
   const r = await fetch(`/v1/threads/${threadId}/runs/stream`, {
     method: 'POST', headers: headers(), body: JSON.stringify({ message: text, client: 'web' })
   });
@@ -130,8 +143,9 @@ document.getElementById('f').onsubmit = async (e) => {
       }
       const payload = data ? JSON.parse(data) : {};
       if (ev === 'token') {
-        if (!gotText) { bot.textContent = ''; bot.style.opacity = 1; gotText = true; }
-        bot.textContent += payload.text;
+        if (!gotText) { botText = ''; bot.style.opacity = 1; gotText = true; }
+        botText += payload.text;
+        bot.innerHTML = renderMd(botText);
       } else if (ev === 'error') {
         bot.className = 'err'; bot.style.opacity = 1; bot.textContent = payload.message;
       } else if (ev === 'done' && !gotText) {
@@ -260,7 +274,7 @@ document.getElementById('runEval').onclick = async () => {
       mark.className = x.passed ? 'pass' : 'fail'; mark.textContent = x.passed ? 'PASS ' : 'FAIL ';
       head.append(mark, document.createTextNode(`#${x.id} [${x.route || '-'}] ${x.question}`));
       const ans = document.createElement('div');
-      ans.className = 'muted'; ans.textContent = 'Jawab: ' + (x.answer || '(khaali)');
+      ans.className = 'muted'; ans.innerHTML = 'Jawab: ' + renderMd(x.answer || '(khaali)');
       li.append(head, ans);
       if (x.problems.length) {
         const p = document.createElement('div');
