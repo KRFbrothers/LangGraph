@@ -17,7 +17,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 from app.rag.chunk import Chunk
 from app.rag.embed import EMBEDDING_DIM, EmbedError
-from app.rag.repo import DocumentRecord, SearchHit, storage_path_for
+from app.rag.repo import DocumentRecord, SearchHit, drive_path_for, storage_path_for
 
 
 # ---------- PDF ----------
@@ -87,14 +87,36 @@ class MemoryDocRepo:
                 return self._rec(d)
         return None
 
-    async def create_document(self, owner_id, filename, sha256, size_bytes):
+    async def create_document(self, owner_id, filename, sha256, size_bytes, *,
+                              source="upload", drive_file_id=None, drive_md5=None):
+        assert not any(  # asli DB ka UNIQUE (owner_id, sha256)
+            d["owner_id"] == owner_id and d["sha256"] == sha256 for d in self.docs.values()
+        )
         doc_id = str(uuid.uuid4())
+        path = drive_path_for(drive_file_id) if drive_file_id else storage_path_for(owner_id, doc_id)
         self.docs[doc_id] = dict(
             id=doc_id, owner_id=owner_id, filename=filename, sha256=sha256,
             size_bytes=size_bytes, status="processing", error=None, page_count=None,
-            chunk_count=0, storage_path=storage_path_for(owner_id, doc_id), created_at=None,
+            chunk_count=0, storage_path=path, created_at=None,
+            source=source, drive_file_id=drive_file_id, drive_md5=drive_md5,
         )
         return self._rec(self.docs[doc_id])
+
+    async def find_by_drive_id(self, owner_id, drive_file_id):
+        for d in self.docs.values():
+            if d["owner_id"] == owner_id and d["drive_file_id"] == drive_file_id:
+                return self._rec(d)
+        return None
+
+    async def reset_for_drive(self, owner_id, doc_id, *, filename, sha256, size_bytes, drive_md5):
+        self.chunks.pop(doc_id, None)
+        self.docs[doc_id].update(
+            status="processing", error=None, filename=filename, sha256=sha256,
+            size_bytes=size_bytes, drive_md5=drive_md5, chunk_count=0, page_count=None,
+        )
+
+    async def rename(self, owner_id, doc_id, filename):
+        self.docs[doc_id]["filename"] = filename
 
     async def mark_processing(self, owner_id, doc_id, filename):
         self.chunks.pop(doc_id, None)
@@ -131,6 +153,46 @@ class MemoryDocRepo:
                 hits.append(SearchHit(doc_id, d["filename"], c.page, c.text, score))
         hits.sort(key=lambda h: h.score, reverse=True)
         return hits[:k]
+
+
+# ---------- Google Drive ----------
+class FakeDrive:
+    """Google Drive ki jagah: memory mein ek folder."""
+
+    def __init__(self, folder_name="Agent PDFs", email="robot@proj.iam.gserviceaccount.com"):
+        from app.drive.client import DriveFolder
+
+        self.folder_obj = DriveFolder(id="FOLDER123456", name=folder_name)
+        self.email = email
+        self.files: dict[str, tuple[str, bytes]] = {}  # id -> (naam, bytes)
+        self.downloads: list[str] = []
+        self.error: str | None = None
+
+    def put(self, file_id: str, name: str, data: bytes) -> None:
+        self.files[file_id] = (name, data)
+
+    async def account_email(self):
+        return self.email
+
+    async def folder(self, folder_id):
+        from app.drive.client import DriveError
+
+        if self.error:
+            raise DriveError(self.error)
+        return self.folder_obj
+
+    async def list_pdfs(self, folder_id):
+        from app.drive.client import DriveFile
+
+        return [
+            DriveFile(id=fid, name=name, md5=hashlib.md5(data).hexdigest(),
+                      size=len(data), modified_time=None)
+            for fid, (name, data) in sorted(self.files.items(), key=lambda kv: kv[1][0])
+        ]
+
+    async def download(self, file_id, max_bytes):
+        self.downloads.append(file_id)
+        return self.files[file_id][1]
 
 
 # ---------- Model ----------

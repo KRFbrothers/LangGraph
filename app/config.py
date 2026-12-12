@@ -58,6 +58,17 @@ class Settings(BaseSettings):
     def docs_enabled(self) -> bool:
         return bool(self.supabase_url.strip() and self.supabase_secret_key.get_secret_value().strip())
 
+    # --- Google Drive folder se PDFs ---
+    # Drive folder ka link ya ID. Khaali = Drive sync band (upload pehle jaisa chalega).
+    # Folder ko Cloud Run ke service account email ke saath "Viewer" share karna hota hai.
+    # Ye SECRET nahi hai (bina share kiye koi folder nahi padh sakta).
+    drive_folder_id: str = ""
+    drive_sync_max_files: int = 5  # ek sync request mein max kitni nayi/badli PDFs
+
+    @property
+    def drive_configured(self) -> bool:
+        return bool(self.drive_folder_id.strip())
+
     # --- Phase 2: web search (Tavily) + router ---
     # Khaali = web search band, baaki sab (chat, PDF) pehle jaisa.
     # tavily.com par free account > API key (tvly-...). Ye SECRET hai.

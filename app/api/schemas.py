@@ -45,6 +45,8 @@ class DocumentOut(BaseModel):
     page_count: int | None = None
     chunk_count: int = 0
     size_bytes: int
+    source: Literal["upload", "drive"] = "upload"
+    drive_link: str | None = None  # Drive wali PDF kholne ka link
 
 
 class UploadResponse(BaseModel):
@@ -76,6 +78,35 @@ class SearchResponse(BaseModel):
 class DocsStatus(BaseModel):
     enabled: bool
     reason: str | None = None
+
+
+class DriveStatus(BaseModel):
+    enabled: bool  # DRIVE_FOLDER_ID set hai aur PDF feature on hai
+    ok: bool = False  # folder sach mein padha ja raha hai
+    reason: str | None = None
+    service_account: str | None = None  # folder isi email ke saath share karo
+    folder_name: str | None = None
+    pdfs_in_folder: int | None = None
+
+
+class DriveSyncItemOut(BaseModel):
+    name: str
+    action: str
+    note: str | None = None
+
+
+class DriveSyncResponse(BaseModel):
+    folder_name: str
+    total_in_folder: int
+    added: int
+    updated: int
+    renamed: int
+    unchanged: int
+    removed: int
+    failed: int
+    skipped: int
+    remaining: int
+    items: list[DriveSyncItemOut]
 
 
 # --- Phase 2: eval (20 sawaal) ---

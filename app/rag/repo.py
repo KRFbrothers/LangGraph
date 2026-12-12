@@ -37,6 +37,9 @@ class DocumentRecord:
     chunk_count: int
     storage_path: str
     created_at: datetime | None = None
+    source: str = "upload"  # upload = Supabase Storage mein, drive = Google Drive folder se
+    drive_file_id: str | None = None
+    drive_md5: str | None = None  # Drive ka checksum: badle to file badli hai
 
 
 @dataclass
@@ -52,9 +55,23 @@ class DocRepo(Protocol):
     async def count_documents(self, owner_id: str) -> int: ...
     async def find_by_hash(self, owner_id: str, sha256: str) -> DocumentRecord | None: ...
     async def create_document(
-        self, owner_id: str, filename: str, sha256: str, size_bytes: int
+        self,
+        owner_id: str,
+        filename: str,
+        sha256: str,
+        size_bytes: int,
+        *,
+        source: str = "upload",
+        drive_file_id: str | None = None,
+        drive_md5: str | None = None,
     ) -> DocumentRecord: ...
     async def mark_processing(self, owner_id: str, doc_id: str, filename: str) -> None: ...
+    async def find_by_drive_id(self, owner_id: str, drive_file_id: str) -> DocumentRecord | None: ...
+    async def reset_for_drive(
+        self, owner_id: str, doc_id: str, *, filename: str, sha256: str,
+        size_bytes: int, drive_md5: str | None,
+    ) -> None: ...
+    async def rename(self, owner_id: str, doc_id: str, filename: str) -> None: ...
     async def finish(
         self,
         owner_id: str,
@@ -74,6 +91,11 @@ class DocRepo(Protocol):
 
 def storage_path_for(owner_id: str, doc_id: str) -> str:
     return f"{owner_id}/{doc_id}.pdf"
+
+
+def drive_path_for(drive_file_id: str) -> str:
+    # Drive wali file Supabase Storage mein nahi hoti; ye sirf pehchaan hai.
+    return f"drive:{drive_file_id}"
 
 
 def vector_literal(vector: list[float]) -> str:
@@ -114,6 +136,13 @@ CREATE INDEX IF NOT EXISTS chunks_document_idx ON rag.chunks (document_id);
 CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw
     ON rag.chunks USING hnsw (embedding vector_cosine_ops);
 
+-- Google Drive folder wali PDFs (purani tables par bhi ye columns jud jaate hain)
+ALTER TABLE rag.documents ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'upload';
+ALTER TABLE rag.documents ADD COLUMN IF NOT EXISTS drive_file_id text;
+ALTER TABLE rag.documents ADD COLUMN IF NOT EXISTS drive_md5 text;
+CREATE UNIQUE INDEX IF NOT EXISTS documents_drive_file_idx
+    ON rag.documents (owner_id, drive_file_id) WHERE drive_file_id IS NOT NULL;
+
 -- Supabase ki public API is schema ko nahi dikhati; RLS ek aur taala hai.
 -- App table ka owner hai, isliye uske queries par RLS asar nahi karta.
 ALTER TABLE rag.documents ENABLE ROW LEVEL SECURITY;
@@ -152,7 +181,7 @@ async def ensure_rag_schema(pool: AsyncConnectionPool) -> None:
 
 _DOC_COLS = (
     "id::text AS id, filename, sha256, size_bytes, status, error, page_count, "
-    "chunk_count, storage_path, created_at"
+    "chunk_count, storage_path, created_at, source, drive_file_id, drive_md5"
 )
 
 
@@ -177,19 +206,62 @@ class PostgresDocRepo:
             return DocumentRecord(**row) if row else None
 
     async def create_document(
-        self, owner_id: str, filename: str, sha256: str, size_bytes: int
+        self,
+        owner_id: str,
+        filename: str,
+        sha256: str,
+        size_bytes: int,
+        *,
+        source: str = "upload",
+        drive_file_id: str | None = None,
+        drive_md5: str | None = None,
     ) -> DocumentRecord:
         doc_id = str(uuid.uuid4())
-        path = storage_path_for(owner_id, doc_id)
+        path = drive_path_for(drive_file_id) if drive_file_id else storage_path_for(owner_id, doc_id)
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 f"""INSERT INTO rag.documents
-                    (id, owner_id, filename, sha256, size_bytes, storage_path, status)
-                    VALUES (%s, %s, %s, %s, %s, %s, 'processing')
+                    (id, owner_id, filename, sha256, size_bytes, storage_path, status,
+                     source, drive_file_id, drive_md5)
+                    VALUES (%s, %s, %s, %s, %s, %s, 'processing', %s, %s, %s)
                     RETURNING {_DOC_COLS}""",
-                (doc_id, owner_id, filename, sha256, size_bytes, path),
+                (doc_id, owner_id, filename, sha256, size_bytes, path,
+                 source, drive_file_id, drive_md5),
             )
             return DocumentRecord(**(await cur.fetchone()))
+
+    async def find_by_drive_id(self, owner_id: str, drive_file_id: str) -> DocumentRecord | None:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                f"SELECT {_DOC_COLS} FROM rag.documents WHERE owner_id = %s AND drive_file_id = %s",
+                (owner_id, drive_file_id),
+            )
+            row = await cur.fetchone()
+            return DocumentRecord(**row) if row else None
+
+    async def reset_for_drive(
+        self, owner_id: str, doc_id: str, *, filename: str, sha256: str,
+        size_bytes: int, drive_md5: str | None,
+    ) -> None:
+        """Drive mein file badli: purane tukde hatao, naye hash ke saath dobara process."""
+        async with self._pool.connection() as conn:
+            async with conn.transaction():
+                await conn.execute("DELETE FROM rag.chunks WHERE document_id = %s", (doc_id,))
+                await conn.execute(
+                    """UPDATE rag.documents SET status = 'processing', error = NULL,
+                       filename = %s, sha256 = %s, size_bytes = %s, drive_md5 = %s,
+                       chunk_count = 0, page_count = NULL, updated_at = now()
+                       WHERE id = %s AND owner_id = %s""",
+                    (filename, sha256, size_bytes, drive_md5, doc_id, owner_id),
+                )
+
+    async def rename(self, owner_id: str, doc_id: str, filename: str) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                "UPDATE rag.documents SET filename = %s, updated_at = now() "
+                "WHERE id = %s AND owner_id = %s",
+                (filename, doc_id, owner_id),
+            )
 
     async def mark_processing(self, owner_id: str, doc_id: str, filename: str) -> None:
         async with self._pool.connection() as conn:

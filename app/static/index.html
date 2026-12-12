@@ -44,6 +44,12 @@
     <button id="refreshDocs">Refresh</button>
   </p>
   <div id="uploadMsg" class="muted"></div>
+  <p>
+    <strong>Google Drive folder</strong>
+    <button id="driveSync">Drive se sync karo</button>
+  </p>
+  <div id="driveNote" class="muted"></div>
+  <div id="driveMsg" class="muted"></div>
   <ul id="docList"></ul>
   <p class="muted">Upload ke baad chat mein poochho, jaise: "meri report mein budget kitna likha hai?"</p>
   <p class="muted">Kahan dhoondhna hai, khud bhi bata sakte ho: <b>/pdf</b> sawaal, <b>/web</b> sawaal, <b>/dono</b> sawaal.</p>
@@ -159,6 +165,12 @@ async function loadDocs() {
     const info = document.createElement('span');
     info.textContent = `${d.filename} : ${STATUS[d.status] || d.status}` +
       (d.page_count ? `, ${d.page_count} pages` : '') + (d.error ? ` (${d.error})` : '');
+    if (d.source === 'drive') {
+      const a = document.createElement('a');
+      a.href = d.drive_link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Drive';
+      li.append(info, a); docList.appendChild(li);
+      continue;  // Drive wali PDF Drive folder se hi hatti hai
+    }
     const del = document.createElement('button');
     del.textContent = 'Delete';
     del.onclick = async () => {
@@ -170,7 +182,43 @@ async function loadDocs() {
   }
 }
 
-document.getElementById('refreshDocs').onclick = loadDocs;
+// ---------- Google Drive folder ----------
+const driveNote = document.getElementById('driveNote');
+const driveMsg = document.getElementById('driveMsg');
+async function loadDrive() {
+  const r = await fetch('/v1/docs/drive/status', { headers: { 'X-API-Key': keyInput.value.trim() } });
+  if (!r.ok) { driveNote.textContent = ''; return; }
+  const s = await r.json();
+  if (!s.enabled) { driveNote.textContent = s.reason || 'Drive sync band hai.'; return; }
+  driveNote.textContent = s.ok
+    ? `Folder "${s.folder_name}": ${s.pdfs_in_folder} PDFs. Nayi PDF daalo, phir "Drive se sync karo" dabao.`
+    : s.reason;
+}
+document.getElementById('driveSync').onclick = async () => {
+  const btn = document.getElementById('driveSync');
+  const key = { 'X-API-Key': keyInput.value.trim() };
+  btn.disabled = true;
+  const total = { added: 0, updated: 0, removed: 0, renamed: 0, failed: 0, skipped: 0 };
+  const notes = [];
+  let body = null;
+  // Ek round mein kuch hi files; baaki ke liye khud dobara chalao (max 20 round).
+  for (let round = 0; round < 20; round++) {
+    driveMsg.textContent = `Sync chal raha hai… (round ${round + 1})`;
+    const r = await fetch('/v1/docs/drive/sync', { method: 'POST', headers: key });
+    body = await r.json().catch(() => ({}));
+    if (!r.ok) { driveMsg.textContent = 'Sync fail: ' + (body.detail || r.status); btn.disabled = false; loadDocs(); return; }
+    for (const k of Object.keys(total)) total[k] += body[k];
+    for (const it of body.items) if (it.note) notes.push(`${it.name}: ${it.note}`);
+    if (!body.remaining || (body.added + body.updated) === 0) break;
+  }
+  driveMsg.textContent = `Ho gaya. Nayi ${total.added}, badli ${total.updated}, hati ${total.removed}, ` +
+    `fail ${total.failed}, chhodi ${total.skipped}` + (body.remaining ? `, abhi baaki ${body.remaining} (dobara dabao)` : '') +
+    (notes.length ? '. ' + notes.join('; ') : '');
+  btn.disabled = false;
+  loadDocs(); loadDrive();
+};
+
+document.getElementById('refreshDocs').onclick = () => { loadDocs(); loadDrive(); };
 document.getElementById('uploadBtn').onclick = async () => {
   const f = document.getElementById('pdf').files[0];
   if (!f) { uploadMsg.textContent = 'Pehle PDF chuno.'; return; }
@@ -184,7 +232,7 @@ document.getElementById('uploadBtn').onclick = async () => {
   document.getElementById('pdf').value = '';
   loadDocs();
 };
-if (keyInput.value) loadDocs();
+if (keyInput.value) { loadDocs(); loadDrive(); }
 
 // ---------- Phase 2: 20 sawaalon ka test ----------
 const evalList = document.getElementById('evalList');
