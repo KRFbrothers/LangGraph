@@ -26,6 +26,10 @@ class UploadRejected(Exception):
     """User ko dikhane layak wajah (galat file, bahut badi, limit poori)."""
 
 
+class DriveManaged(Exception):
+    """Drive wali PDF yahan se delete nahi hoti (agli sync mein wapas aa jaati)."""
+
+
 @dataclass
 class UploadResult:
     document: DocumentRecord
@@ -74,7 +78,8 @@ class DocService:
 
         sha = hashlib.sha256(data).hexdigest()
         existing = await self.repo.find_by_hash(self.owner_id, sha)
-        if existing and existing.status in ("ready", "no_text"):
+        if existing and (existing.status in ("ready", "no_text") or existing.source == "drive"):
+            # Drive wali file ko upload se mat chhedo: Drive sync hi use sambhalta hai.
             return UploadResult(existing, duplicate=True)
 
         if existing:  # pehle fail hui ya beech mein ruk gayi thi: dobara try
@@ -87,30 +92,39 @@ class DocService:
                 )
             doc = await self.repo.create_document(self.owner_id, name, sha, len(data))
 
+        await self.index_bytes(doc.id, data, store_at=doc.storage_path)
+        updated = await self.repo.get_document(self.owner_id, doc.id)
+        return UploadResult(updated or doc)
+
+    async def index_bytes(self, doc_id: str, data: bytes, *, store_at: str | None = None) -> None:
+        """PDF bytes -> text -> tukde -> vectors -> DB. Error par status 'failed'.
+
+        store_at diya ho to pehle file Supabase Storage mein save hoti hai (upload wala raasta).
+        Google Drive wali files ke liye store_at None hota hai: file Drive mein hi rehti hai.
+        """
         try:
-            await self.storage.upload(doc.storage_path, data, "application/pdf")
+            if store_at:
+                await self.storage.upload(store_at, data, "application/pdf")
             pages = await asyncio.to_thread(extract_pages, data)
             chunks = chunk_pages(pages, self.chunk_chars, self.chunk_overlap_chars)
             if not chunks:
                 await self.repo.finish(
-                    self.owner_id, doc.id, "no_text", page_count=len(pages),
+                    self.owner_id, doc_id, "no_text", page_count=len(pages),
                     error="PDF mein text nahi mila (scanned/photo PDF ho sakti hai).",
                 )
             else:
                 vectors = await self.embedder.embed_documents([c.text for c in chunks])
                 await self.repo.finish(
-                    self.owner_id, doc.id, "ready", page_count=len(pages),
+                    self.owner_id, doc_id, "ready", page_count=len(pages),
                     chunks=chunks, vectors=vectors,
                 )
         except (NotAPdf, EmbedError, StorageError) as exc:
-            await self.repo.finish(self.owner_id, doc.id, "failed", error=str(exc))
+            await self.repo.finish(self.owner_id, doc_id, "failed", error=str(exc))
         except Exception:
-            log.exception("upload processing failed for %s", doc.id)
+            log.exception("PDF processing failed for %s", doc_id)
             await self.repo.finish(
-                self.owner_id, doc.id, "failed", error="Processing mein error. Logs dekho."
+                self.owner_id, doc_id, "failed", error="Processing mein error. Logs dekho."
             )
-        updated = await self.repo.get_document(self.owner_id, doc.id)
-        return UploadResult(updated or doc)
 
     async def list(self) -> list[DocumentRecord]:
         return await self.repo.list_documents(self.owner_id)
@@ -119,6 +133,11 @@ class DocService:
         doc = await self.repo.get_document(self.owner_id, doc_id)
         if doc is None:
             return False
+        if doc.source == "drive":
+            raise DriveManaged(
+                "Ye PDF Google Drive folder se aati hai. Use Drive folder se hatao, "
+                "agli sync mein yahan se bhi hat jaayegi."
+            )
         try:
             await self.storage.delete(doc.storage_path)
         except StorageError:

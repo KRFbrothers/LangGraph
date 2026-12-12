@@ -9,7 +9,9 @@ Server start hote hi (lifespan):
    band hota hai; chat pehle jaisa chalta hai.
 5. Phase 2: web search (Tavily) taiyaar karo. TAVILY_API_KEY na ho to sirf
    web search band; chat aur PDF chalte rahenge.
-6. Graph compile karo (router + research ke saath), aur ek eval graph jo
+6. Google Drive folder sync taiyaar karo (DRIVE_FOLDER_ID ho to). Yahan
+   network call nahi hota; folder ki jaanch /v1/docs/drive/status par hoti hai.
+7. Graph compile karo (router + research ke saath), aur ek eval graph jo
    chat history save nahi karta (20 sawaalon ke test ke liye).
 
 Tests mein graph (aur docs) bahar se diya jaata hai, tab DB touch nahi hota.
@@ -36,6 +38,30 @@ DOCS_OFF_NO_CONFIG = (
     "PDF feature band hai: Cloud Run mein SUPABASE_URL aur SUPABASE_SECRET_KEY daalo."
 )
 WEB_OFF_NO_CONFIG = "Web search band hai: Cloud Run mein TAVILY_API_KEY daalo."
+DRIVE_OFF_NO_CONFIG = (
+    "Drive sync band hai: Cloud Run mein DRIVE_FOLDER_ID (Drive folder ka link) daalo."
+)
+
+
+def _setup_drive(settings: Settings, docs, http_client):
+    """DriveSync banao. (sync ya None, band hone ki wajah)."""
+    from app.drive.client import GoogleDrive, parse_folder_id
+    from app.drive.sync import DriveSync
+
+    if docs is None:
+        return None, "Drive sync band hai, kyunki PDF feature band hai."
+    if not settings.drive_configured:
+        return None, DRIVE_OFF_NO_CONFIG
+    try:
+        folder_id = parse_folder_id(settings.drive_folder_id)
+    except ValueError as exc:
+        return None, f"Drive sync band hai: {exc}"
+    log.info("Drive sync ready (folder=%s)", folder_id)
+    sync = DriveSync(
+        GoogleDrive(http_client), docs, folder_id,
+        max_files_per_run=settings.drive_sync_max_files,
+    )
+    return sync, None
 
 
 async def _setup_docs(settings: Settings, pool, http_client):
@@ -87,7 +113,12 @@ async def _setup_docs(settings: Settings, pool, http_client):
 
 
 def create_app(
-    settings: Settings | None = None, graph=None, docs=None, eval_graph=None, web_enabled=False
+    settings: Settings | None = None,
+    graph=None,
+    docs=None,
+    eval_graph=None,
+    web_enabled=False,
+    drive_sync=None,
 ) -> FastAPI:
     settings = settings or get_settings()
 
@@ -101,6 +132,8 @@ def create_app(
             app.state.docs = docs
             app.state.docs_disabled_reason = None if docs else DOCS_OFF_NO_CONFIG
             app.state.web_enabled = web_enabled
+            app.state.drive_sync = drive_sync
+            app.state.drive_disabled_reason = None if drive_sync else DRIVE_OFF_NO_CONFIG
             yield
             return
 
@@ -128,6 +161,9 @@ def create_app(
 
             app.state.docs, app.state.docs_disabled_reason = await _setup_docs(
                 settings, pool, http_client
+            )
+            app.state.drive_sync, app.state.drive_disabled_reason = _setup_drive(
+                settings, app.state.docs, http_client
             )
             web = None
             if settings.web_enabled:
@@ -176,7 +212,7 @@ def create_app(
             await http_client.aclose()
             await pool.close()
 
-    app = FastAPI(title="Fareed ka personal agent", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="Fareed ka personal agent", version="0.4.0", lifespan=lifespan)
     app.include_router(routes_threads.router)
     app.include_router(routes_auth.router)
     app.include_router(routes_docs.router)

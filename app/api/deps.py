@@ -25,6 +25,14 @@ def get_docs(request: Request):
     return docs
 
 
+def get_drive_sync(request: Request):
+    sync = getattr(request.app.state, "drive_sync", None)
+    if sync is None:
+        reason = getattr(request.app.state, "drive_disabled_reason", None) or "Drive sync band hai."
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, reason)
+    return sync
+
+
 def require_owner(
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None),

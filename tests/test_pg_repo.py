@@ -75,3 +75,33 @@ async def test_repo_roundtrip_and_search(pool):
     await repo.delete_document(owner, doc.id)
     assert await repo.get_document(owner, doc.id) is None
     assert await repo.get_document(owner, "not-a-uuid") is None
+
+
+async def test_drive_columns_and_methods(pool):
+    from app.rag.repo import PostgresDocRepo
+
+    repo = PostgresDocRepo(pool)
+    owner = "owner"
+    doc = await repo.create_document(
+        owner, "d.pdf", uuid.uuid4().hex, 10, source="drive", drive_file_id="f1", drive_md5="m1"
+    )
+    assert doc.source == "drive" and doc.storage_path == "drive:f1" and doc.drive_md5 == "m1"
+    assert (await repo.find_by_drive_id(owner, "f1")).id == doc.id
+    assert await repo.find_by_drive_id(owner, "nope") is None
+
+    await repo.finish(owner, doc.id, "ready", page_count=1, chunks=[Chunk(1, 0, "x")], vectors=[vec(0)])
+    new_sha = uuid.uuid4().hex
+    await repo.reset_for_drive(owner, doc.id, filename="d2.pdf", sha256=new_sha, size_bytes=20, drive_md5="m2")
+    got = await repo.get_document(owner, doc.id)
+    assert (got.status, got.filename, got.sha256, got.drive_md5, got.chunk_count) == (
+        "processing", "d2.pdf", new_sha, "m2", 0)
+    await repo.rename(owner, doc.id, "d3.pdf")
+    assert (await repo.get_document(owner, doc.id)).filename == "d3.pdf"
+
+    # ek Drive file sirf ek baar
+    import psycopg
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        await repo.create_document(owner, "dup.pdf", uuid.uuid4().hex, 1, source="drive", drive_file_id="f1")
+
+    up = await repo.create_document(owner, "u.pdf", uuid.uuid4().hex, 5)
+    assert up.source == "upload" and up.drive_file_id is None

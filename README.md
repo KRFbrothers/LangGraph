@@ -59,6 +59,41 @@ Setup (ek baar):
    `TAVILY_API_KEY` naam se daalo. Chat mein kabhi paste mat karo.
 3. Key na ho to sirf web search band rehta hai; chat aur PDF chalte rehte hain.
 
+## Google Drive folder se PDFs
+
+PDF ab Google Drive ke ek folder mein rakh sakte ho. Asli file Drive mein hi rehti hai
+(Supabase Storage mein copy nahi banti). Supabase mein sirf search index (text ke tukde +
+vectors) jaata hai, isliye 500 MB wali limit par bojh kam rehta hai.
+
+Kaise kaam karta hai:
+- Cloud Run service ki apni ek Google pehchaan hai, "service account" (ek robot email,
+  jaise `123456-compute@developer.gserviceaccount.com`). Tum apna Drive folder us email ke
+  saath **Viewer** share karte ho. Koi password, key file ya Google login screen nahi.
+- App Drive mein sirf padhta hai (`drive.readonly`). Kuch likhta, badalta ya delete nahi karta.
+- Test page par **"Drive se sync karo"** dabao. Sync:
+  - nayi PDF: download karke index karta hai
+  - Drive mein badli hui PDF: purana index hata kar naya banata hai
+  - sirf naam badla: naam update, koi Gemini call nahi
+  - folder se hati (ya Trash mein gayi) PDF: uska index hatata hai
+  - jo file pehle se upload hai (same content), use dobara index nahi karta
+- Ek request mein max 5 PDFs (`DRIVE_SYNC_MAX_FILES`), kyunki Cloud Run par CPU sirf
+  request ke dauraan milta hai. Button baaki ke liye khud dobara chalata hai.
+- Sirf folder ke andar seedhi rakhi PDFs. Andar ke sub-folders abhi nahi padhe jaate.
+- Purani upload wali PDFs pehle jaisi chalti hain (Supabase Storage mein). Upload button bhi chalta hai.
+- Drive wali PDF list mein "Drive" link ke saath dikhti hai. Use hatana ho to Drive folder se hatao,
+  agli sync mein index bhi hat jaayega.
+
+Endpoints: `GET /v1/docs/drive/status` (folder dikh raha hai? kis email ke saath share karna hai?),
+`POST /v1/docs/drive/sync`.
+
+Setup (ek baar):
+1. Google Cloud console > APIs & Services > Library > "Google Drive API" > Enable
+   (wahi project jisme Cloud Run hai).
+2. Cloud Run > service > Security tab: "Service account" ka email copy karo.
+3. Google Drive mein folder banao (jaise "Agent PDFs") > Share > wo email daalo > Viewer.
+4. Cloud Run mein `DRIVE_FOLDER_ID` daalo: folder ka link ya ID, dono chalega.
+5. Test page > "Drive se sync karo".
+
 ## Folder structure
 
 ```
@@ -70,6 +105,7 @@ app/
   graph/             LangGraph: state, graph, router, research, tools
   web/search.py      Tavily web search
   rag/               PDF: extract, chunk, embed, storage, search
+  drive/             Google Drive folder: list, download, sync
   evals/             20 test sawaal + kaalpanik eval-sample.pdf + runner
   llm/               Gemini model (fallback ke saath) + daily limit counter
   db/pool.py         Supabase Postgres connection pool
@@ -86,6 +122,8 @@ Dockerfile           Ek hi image, Render/Oracle/Cloud Run sab par
 - **SSE**: server ek hi response mein thoda thoda text bhejta hai, isliye jawab type hota hua dikhta hai.
 - **JWT**: ek signed token. Google login ke baad milta hai, phir har request mein bhejte ho.
 - **Router**: ek "chauraha" jo sawaal dekh kar raasta chunta hai: PDF, web, dono, ya seedha jawab.
+- **Service account**: Google ka robot account. Cloud Run isi naam se Google APIs ko call karta hai.
+- **Sync**: Drive folder aur search index ko aapas mein milana (nayi jodo, hati hui hatao).
 - **Eval**: pehle se tay sawaal aur unke sahi jawab, taaki har change ke baad check ho ki agent bigda to nahi.
 
 ## Step 1: Local par chalao (tumhare computer par)
