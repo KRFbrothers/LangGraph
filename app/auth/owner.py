@@ -26,9 +26,11 @@ class AuthError(Exception):
 
 
 def api_key_ok(given: str | None, settings: Settings) -> bool:
-    if not given:
+    # Aage/peeche ke space/newline hata do (console mein paste karte waqt aa jaate hain).
+    given = (given or "").strip()
+    expected = settings.owner_api_key.get_secret_value().strip()
+    if not given or not expected:
         return False
-    expected = settings.owner_api_key.get_secret_value()
     # compare_digest: timing attack se bachne ke liye
     return hmac.compare_digest(given.encode(), expected.encode())
 
