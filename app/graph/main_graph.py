@@ -206,7 +206,7 @@ def build_graph(
 
     async def chat(state: AgentState, runtime: Runtime[Context]) -> dict:
         try:
-            counter.take()
+            await counter.take()
         except DailyLimitReached:
             return {
                 "messages": [

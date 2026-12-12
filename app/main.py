@@ -2,7 +2,9 @@
 
 Server start hote hi (lifespan):
 1. Supabase Postgres se connection pool kholo
-2. 'langgraph' schema banao (agar nahi hai)
+2. 'langgraph' schema banao (agar nahi hai), aur rozana ginti ki table
+   (daily_usage). Ginti ab DB mein hai, to restart par 0 nahi hoti. Table na
+   ban paaye to memory wale counters chalte hain; chat band nahi hota.
 3. Checkpointer (chat history) aur Store (long-term memory) ki tables banao
 4. Phase 2: PDF feature taiyaar karo (rag tables + Storage bucket). Kuch bhi
    missing ho (jaise pgvector off ya Supabase key nahi), to sirf PDF feature
@@ -28,7 +30,7 @@ from fastapi.responses import FileResponse
 
 from app.api import routes_auth, routes_docs, routes_evals, routes_threads
 from app.config import Settings, get_settings
-from app.llm.rate_limit import DailyCounter
+from app.llm.rate_limit import DailyCounter, InMemoryDailyCounter
 
 STATIC_DIR = Path(__file__).parent / "static"
 logging.basicConfig(level=logging.INFO)
@@ -41,6 +43,27 @@ WEB_OFF_NO_CONFIG = "Web search band hai: Cloud Run mein TAVILY_API_KEY daalo."
 DRIVE_OFF_NO_CONFIG = (
     "Drive sync band hai: Cloud Run mein DRIVE_FOLDER_ID (Drive folder ka link) daalo."
 )
+
+
+async def _setup_counters(settings: Settings, pool) -> dict[str, DailyCounter]:
+    """llm / embed / web ke rozana counters. DB table na bane to memory wale."""
+    from app.db.daily_usage import PostgresDailyCounter, ensure_daily_usage_table
+
+    limits = {
+        "llm": settings.daily_llm_call_limit,
+        "embed": settings.daily_embed_call_limit,
+        "web": settings.daily_web_search_limit,
+    }
+    try:
+        await ensure_daily_usage_table(pool, settings.db_schema)
+    except Exception:  # noqa: BLE001 - ginti ki table ki wajah se app band nahi karna
+        log.exception("daily_usage table nahi bani; memory counters use honge")
+        return {kind: InMemoryDailyCounter(limit=limit) for kind, limit in limits.items()}
+    log.info("Daily counters DB mein (daily_usage)")
+    return {
+        kind: PostgresDailyCounter(pool, kind, limit, schema=settings.db_schema)
+        for kind, limit in limits.items()
+    }
 
 
 def _setup_drive(settings: Settings, docs, http_client):
@@ -64,7 +87,7 @@ def _setup_drive(settings: Settings, docs, http_client):
     return sync, None
 
 
-async def _setup_docs(settings: Settings, pool, http_client):
+async def _setup_docs(settings: Settings, pool, http_client, embed_counter: DailyCounter):
     """DocService banao. Fail ho to (None, wajah) lautao, app crash nahi."""
     from app.rag.embed import GeminiEmbedder
     from app.rag.repo import PostgresDocRepo, VectorExtensionMissing, ensure_rag_schema
@@ -95,7 +118,7 @@ async def _setup_docs(settings: Settings, pool, http_client):
     embedder = GeminiEmbedder(
         settings.gemini_api_key.get_secret_value(),
         settings.embedding_model,
-        DailyCounter(limit=settings.daily_embed_call_limit),
+        embed_counter,
         batch_size=settings.embed_batch_size,
     )
     docs = DocService(
@@ -125,7 +148,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.settings = settings
-        app.state.counter = DailyCounter(limit=settings.daily_llm_call_limit)
+        app.state.counter = InMemoryDailyCounter(limit=settings.daily_llm_call_limit)
         if graph is not None:
             app.state.graph = graph
             app.state.eval_graph = eval_graph
@@ -158,9 +181,11 @@ def create_app(
             store = AsyncPostgresStore(pool)
             await checkpointer.setup()
             await store.setup()
+            counters = await _setup_counters(settings, pool)
+            app.state.counter = counters["llm"]
 
             app.state.docs, app.state.docs_disabled_reason = await _setup_docs(
-                settings, pool, http_client
+                settings, pool, http_client, counters["embed"]
             )
             app.state.drive_sync, app.state.drive_disabled_reason = _setup_drive(
                 settings, app.state.docs, http_client
@@ -170,7 +195,7 @@ def create_app(
                 web = TavilySearch(
                     settings.tavily_api_key.get_secret_value().strip(),
                     http_client,
-                    DailyCounter(limit=settings.daily_web_search_limit),
+                    counters["web"],
                     max_results=settings.web_search_max_results,
                 )
                 log.info("Web search ready (Tavily)")

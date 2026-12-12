@@ -56,7 +56,7 @@ class GeminiEmbedder:
     async def _call(self, fn, *args, **kwargs):
         for attempt in range(self._retries + 1):
             try:
-                self._counter.take()
+                await self._counter.take()
             except DailyLimitReached as exc:
                 raise EmbedError("Aaj ki embedding limit poori ho gayi. Kal try karo.") from exc
             try:

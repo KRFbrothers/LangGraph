@@ -108,6 +108,7 @@ app/
   drive/             Google Drive folder: list, download, sync
   evals/             20 test sawaal + kaalpanik eval-sample.pdf + runner
   llm/               Gemini model (fallback ke saath) + daily limit counter
+  db/daily_usage.py  rozana ginti Postgres mein (restart par 0 nahi hoti)
   db/pool.py         Supabase Postgres connection pool
   static/index.html  Chhota test chat page
 tests/               Fake model ke saath tests (internet/DB nahi chahiye)

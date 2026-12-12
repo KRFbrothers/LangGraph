@@ -7,7 +7,7 @@ from app.graph.main_graph import build_graph
 from app.graph.research import Researcher
 from app.graph.state import Context
 from app.graph.tools import WEB_TOOL_NAME, make_docs_tool, make_web_tool
-from app.llm.rate_limit import DailyCounter
+from app.llm.rate_limit import InMemoryDailyCounter
 from app.rag.service import DocService
 from tests.fakes import FakeEmbedder, FakeWeb, MemoryDocRepo, MemoryStorage, ScriptedChatModel, make_pdf
 
@@ -30,7 +30,7 @@ async def make(replies, *, docs=True, web=None):
     if researcher.web_on:
         tools.append(make_web_tool(researcher.search_web))
     model = ScriptedChatModel(replies=list(replies), seen=[])
-    counter = DailyCounter(limit=100)
+    counter = InMemoryDailyCounter(limit=100)
     graph = build_graph(
         model, counter, checkpointer=InMemorySaver(), tools=tools, tools_model=model,
         researcher=researcher,

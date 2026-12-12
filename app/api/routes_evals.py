@@ -47,7 +47,9 @@ async def run(
     docs = getattr(request.app.state, "docs", None)
     if docs is not None and any(q.get("pdf_page") or q["route"] in ("pdf", "both") for q in batch):
         sample_status = await ensure_sample_pdf(docs)
-    results = await run_batch(graph, batch)
+    settings = getattr(request.app.state, "settings", None)
+    limit = settings.graph_recursion_limit if settings is not None else None
+    results = await run_batch(graph, batch, recursion_limit=limit)
     return EvalRunResponse(
         total=len(qs),
         start=body.start,

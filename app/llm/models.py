@@ -3,6 +3,10 @@
 Pehle main model (Flash) try hota hai. Agar woh fail ho (jaise 429 =
 "aaj ki ya is minute ki limit khatam"), to sasta model (Flash-Lite) try hota hai.
 Model ke naam config se aate hain, taaki Google naam badle to sirf .env badle.
+
+Agar fallback ka naam khaali ho ya main model jaisa hi ho, to fallback nahi
+lagta. Same model dobara try karne se 429 par sirf quota aur time barbaad
+hota hai (wahi limit, wahi error).
 """
 
 from langchain_core.language_models import BaseChatModel
@@ -22,10 +26,19 @@ def _gemini(settings: Settings, model: str) -> BaseChatModel:
     )
 
 
+def has_real_fallback(settings: Settings) -> bool:
+    """Fallback tabhi jab uska naam diya ho aur main model se alag ho."""
+    fallback = settings.gemini_fallback_model.strip()
+    return bool(fallback) and fallback != settings.gemini_model.strip()
+
+
 def build_chat_model(settings: Settings, tools: list[BaseTool] | None = None) -> Runnable:
     """tools diye to dono models (main + fallback) ko tools ki list milti hai."""
     primary = _gemini(settings, settings.gemini_model)
-    fallback = _gemini(settings, settings.gemini_fallback_model)
+    if not has_real_fallback(settings):
+        # Duplicate fallback nahi: 429 par same model ka dobara call bekaar hai.
+        return primary.bind_tools(tools) if tools else primary
+    fallback = _gemini(settings, settings.gemini_fallback_model.strip())
     if tools:
         return primary.bind_tools(tools).with_fallbacks([fallback.bind_tools(tools)])
     return primary.with_fallbacks([fallback])

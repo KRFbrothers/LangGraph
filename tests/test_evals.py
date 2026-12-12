@@ -13,7 +13,7 @@ from app.evals.sample import SAMPLE_FILENAME, SAMPLE_PAGES, sample_pdf_bytes
 from app.graph.main_graph import build_graph
 from app.graph.research import Researcher
 from app.graph.router import decide_route
-from app.llm.rate_limit import DailyCounter
+from app.llm.rate_limit import InMemoryDailyCounter
 from app.main import create_app
 from app.rag.extract import extract_pages
 from app.rag.service import DocService
@@ -78,7 +78,7 @@ def test_check_rules():
 async def make_eval_graph(answers):
     svc = DocService(MemoryDocRepo(), MemoryStorage(), FakeEmbedder())
     model = ScriptedChatModel(replies=[AIMessage(content=a) for a in answers], seen=[])
-    graph = build_graph(model, DailyCounter(limit=100), researcher=Researcher(svc, FakeWeb()))
+    graph = build_graph(model, InMemoryDailyCounter(limit=100), researcher=Researcher(svc, FakeWeb()))
     return graph, svc
 
 
@@ -108,3 +108,17 @@ def test_eval_api(settings):
         assert body["results"][0]["passed"] is True
         assert body["sample_pdf_status"] is None  # chat sawaal ke liye PDF upload nahi
         assert c.post("/v1/evals/run", headers=KEY, json={"start": 0, "count": 9}).status_code == 422
+
+
+async def test_runner_passes_recursion_limit():
+    graph, svc = await make_eval_graph(["Namaste!"])
+    seen = []
+
+    class Spy:
+        async def ainvoke(self, inputs, config, **kwargs):
+            seen.append(config)
+            return await graph.ainvoke(inputs, config, **kwargs)
+
+    qs = load_questions()
+    await run_batch(Spy(), [qs[18]], recursion_limit=9)
+    assert seen[0]["recursion_limit"] == 9 and seen[0]["configurable"]["thread_id"] == "eval-19"

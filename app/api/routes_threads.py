@@ -7,6 +7,7 @@ POST /v1/threads/{id}/runs/stream      -> message bhejo, jawab SSE mein aata hai
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 
@@ -14,9 +15,10 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
-from app.api.deps import get_graph, require_owner
+from app.api.deps import get_app_settings, get_graph, require_owner
 from app.api.schemas import ChatMessage, RunRequest, ThreadCreated, ThreadMessages
 from app.api.sse import sse_event
+from app.config import Settings
 from app.graph.state import Context
 
 log = logging.getLogger(__name__)
@@ -36,6 +38,26 @@ def _text(content) -> str:
         elif isinstance(part, dict) and part.get("type") == "text":
             parts.append(str(part.get("text", "")))
     return "".join(parts)
+
+
+def dedupe_sources(sources) -> list[dict]:
+    """Same PDF ka same page ya same link dobara aaye to ek hi rakho (pehla wala)."""
+    out: list[dict] = []
+    seen: set = set()
+    for src in sources or []:
+        if not isinstance(src, dict):
+            continue
+        if src.get("url"):
+            key = ("url", src.get("kind"), src["url"])
+        elif src.get("filename") is not None:
+            key = ("pdf", src.get("kind"), src["filename"], src.get("page"))
+        else:
+            key = ("raw", json.dumps(src, sort_keys=True, default=str))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(src)
+    return out
 
 
 @router.post("", response_model=ThreadCreated)
@@ -67,8 +89,13 @@ async def run_stream(
     body: RunRequest,
     _: str = Depends(require_owner),
     graph=Depends(get_graph),
+    settings: Settings = Depends(get_app_settings),
 ) -> StreamingResponse:
-    config = {"configurable": {"thread_id": thread_id}}
+    # recursion_limit: graph loop mein phase to itne steps par ruk jaaye.
+    config = {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": settings.graph_recursion_limit,
+    }
     inputs = {"messages": [HumanMessage(content=body.message)], "client": body.client}
 
     async def events():
@@ -92,12 +119,18 @@ async def run_stream(
                 if text:
                     sent_any = True
                     yield sse_event("token", {"text": text})
+            # State ek hi baar padho (ek DB call): sources aur fallback text dono yahin se.
+            snapshot = await graph.aget_state(config)
+            values = snapshot.values or {}
             if not sent_any:
                 # Jaise daily limit wala message: token stream nahi hua, poora bhejo.
-                snapshot = await graph.aget_state(config)
-                msgs = (snapshot.values or {}).get("messages", [])
+                msgs = values.get("messages", [])
                 if msgs and msgs[-1].type == "ai":
                     yield sse_event("token", {"text": _text(msgs[-1].content)})
+            sources = dedupe_sources(values.get("sources"))
+            if sources:
+                # Search hua ho tabhi; simple chat par ye event nahi aata.
+                yield sse_event("sources", {"sources": sources})
             yield sse_event("done", {"thread_id": thread_id})
         except Exception:  # noqa: BLE001 - user ko saaf error, logs mein detail
             log.exception("run failed for thread %s", thread_id)

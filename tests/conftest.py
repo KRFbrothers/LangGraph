@@ -11,7 +11,7 @@ from langgraph.store.memory import InMemoryStore
 
 from app.config import Settings
 from app.graph.main_graph import build_graph
-from app.llm.rate_limit import DailyCounter
+from app.llm.rate_limit import InMemoryDailyCounter
 
 
 def fake_model(*replies: str) -> GenericFakeChatModel:
@@ -36,7 +36,7 @@ def make_graph():
         store = InMemoryStore()
         graph = build_graph(
             fake_model(*replies),
-            DailyCounter(limit=limit),
+            InMemoryDailyCounter(limit=limit),
             checkpointer=InMemorySaver(),
             store=store,
         )

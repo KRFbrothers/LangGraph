@@ -73,7 +73,7 @@ class TavilySearch:
         if not query:
             return []
         try:
-            self._counter.take()
+            await self._counter.take()
         except DailyLimitReached as exc:
             raise WebSearchError("Aaj ki web search limit poori ho gayi. Kal try karo.") from exc
         try:
