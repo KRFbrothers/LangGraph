@@ -32,12 +32,13 @@ const keyInput = document.getElementById('key');
 keyInput.value = localStorage.getItem('ownerKey') || '';
 let threadId = localStorage.getItem('threadId');
 
-document.getElementById('saveKey').onclick = () => {
-  localStorage.setItem('ownerKey', keyInput.value.trim());
-};
+function saveKey() { localStorage.setItem('ownerKey', keyInput.value.trim()); }
+document.getElementById('saveKey').onclick = saveKey;
+keyInput.onchange = saveKey;
 
 function headers() {
-  return { 'Content-Type': 'application/json', 'X-API-Key': localStorage.getItem('ownerKey') || '' };
+  // Box mein jo key abhi likhi hai wahi bhejo ("Save key" dabana bhool gaye to bhi chale).
+  return { 'Content-Type': 'application/json', 'X-API-Key': keyInput.value.trim() };
 }
 
 function add(cls, text) {
@@ -48,7 +49,10 @@ function add(cls, text) {
 
 async function newThread() {
   const r = await fetch('/v1/threads', { method: 'POST', headers: headers() });
-  if (!r.ok) { add('err', 'Thread nahi bana: ' + r.status); return; }
+  if (!r.ok) {
+    add('err', 'Thread nahi bana: ' + r.status + (r.status === 401 ? ' (key match nahi hui: Cloud Run ki OWNER_API_KEY se milao)' : ''));
+    return;
+  }
   threadId = (await r.json()).thread_id;
   localStorage.setItem('threadId', threadId);
   log.innerHTML = '';

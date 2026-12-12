@@ -1,5 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.auth.owner import issue_jwt
 from app.main import create_app
@@ -59,3 +60,12 @@ def test_stream_when_daily_limit_reached(settings, make_graph):
     with TestClient(create_app(settings=settings, graph=graph)) as c:
         r = c.post("/v1/threads/t9/runs/stream", headers=KEY, json={"message": "hi"})
     assert "limit" in r.text and "event: done" in r.text
+
+
+def test_api_key_ignores_stray_whitespace(settings, make_graph):
+    # Cloud Run console mein value ke aage/peeche space ya newline aa jaye to bhi chale.
+    s = settings.model_copy(update={"owner_api_key": SecretStr(" test-key\n")})
+    graph, _ = make_graph("ok")
+    with TestClient(create_app(settings=s, graph=graph)) as c:
+        assert c.post("/v1/threads", headers={"X-API-Key": "test-key"}).status_code == 200
+        assert c.post("/v1/threads", headers={"X-API-Key": "test-ke"}).status_code == 401
