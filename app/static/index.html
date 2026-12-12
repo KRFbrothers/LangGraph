@@ -67,7 +67,9 @@ document.getElementById('f').onsubmit = async (e) => {
   if (!threadId) await newThread();
   if (!threadId) return;
   add('user', 'Tum: ' + text);
-  const bot = add('bot', '');
+  const bot = add('bot', 'Soch raha hai…');
+  bot.style.opacity = 0.6;
+  let gotText = false;
   const r = await fetch(`/v1/threads/${threadId}/runs/stream`, {
     method: 'POST', headers: headers(), body: JSON.stringify({ message: text, client: 'web' })
   });
@@ -89,8 +91,14 @@ document.getElementById('f').onsubmit = async (e) => {
         else if (line.startsWith('data: ')) data += line.slice(6);
       }
       const payload = data ? JSON.parse(data) : {};
-      if (ev === 'token') bot.textContent += payload.text;
-      else if (ev === 'error') { bot.className = 'err'; bot.textContent = payload.message; }
+      if (ev === 'token') {
+        if (!gotText) { bot.textContent = ''; bot.style.opacity = 1; gotText = true; }
+        bot.textContent += payload.text;
+      } else if (ev === 'error') {
+        bot.className = 'err'; bot.style.opacity = 1; bot.textContent = payload.message;
+      } else if (ev === 'done' && !gotText) {
+        bot.style.opacity = 1; bot.textContent = '(Model ne khaali jawab diya)';
+      }
       log.scrollTop = log.scrollHeight;
     }
   }

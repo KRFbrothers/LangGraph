@@ -21,8 +21,10 @@ class Settings(BaseSettings):
 
     # --- Gemini (sirf free tier) ---
     gemini_api_key: SecretStr
-    gemini_model: str = "gemini-2.5-flash"
-    gemini_fallback_model: str = "gemini-2.5-flash-lite"
+    # gemini-2.5-* Dec 2026 mein band (404). gemini-4-hydrogen owner ki key par test hua.
+    # Fallback abhi wahi model hai; koi doosra verified model mile to env se badlo.
+    gemini_model: str = "gemini-4-hydrogen"
+    gemini_fallback_model: str = "gemini-4-hydrogen"
     llm_timeout_seconds: float = 60
     daily_llm_call_limit: int = 200  # apna andaza; AI Studio mein asli limit dekho
 
