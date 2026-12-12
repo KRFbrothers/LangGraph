@@ -55,7 +55,8 @@ async def get_messages(
         messages=[
             ChatMessage(role=_ROLE.get(m.type, "assistant"), content=_text(m.content))
             for m in messages
-            if m.type in ("human", "ai")
+            # Tool-call wale khaali AI messages (PDF search ka andar ka step) mat dikhao.
+            if m.type in ("human", "ai") and _text(m.content)
         ],
     )
 

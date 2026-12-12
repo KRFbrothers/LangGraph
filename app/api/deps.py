@@ -17,6 +17,14 @@ def get_graph(request: Request):
     return graph
 
 
+def get_docs(request: Request):
+    docs = getattr(request.app.state, "docs", None)
+    if docs is None:
+        reason = getattr(request.app.state, "docs_disabled_reason", None) or "PDF feature band hai."
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, reason)
+    return docs
+
+
 def require_owner(
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None),

@@ -18,8 +18,11 @@ def make_pool(settings: Settings) -> AsyncConnectionPool:
         # Har connection hamare apne schema mein kaam kare, "public" mein nahi.
         # Supabase "public" schema ko apni REST API par khol deta hai,
         # isliye agent ka data alag schema mein rakhna safe hai.
+        # "extensions" schema mein Supabase pgvector rakhta hai (vector type
+        # aur <=> operator ke liye chahiye). Naye tables phir bhi pehle schema
+        # (langgraph) mein hi bante hain.
         await conn.execute(
-            sql.SQL("SET search_path TO {}").format(sql.Identifier(schema))
+            sql.SQL("SET search_path TO {}, extensions, public").format(sql.Identifier(schema))
         )
 
     return AsyncConnectionPool(

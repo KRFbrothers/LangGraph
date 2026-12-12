@@ -38,6 +38,26 @@ class Settings(BaseSettings):
     # --- Chat ---
     max_history_messages: int = 20
 
+    # --- Phase 2: PDF upload + search ---
+    # Dono khaali = PDF feature band rahega, chat pehle jaisa chalega.
+    # Supabase > Project Settings > API Keys: "Secret key" (sb_secret_...).
+    supabase_url: str = ""  # jaise https://abcd1234.supabase.co
+    supabase_secret_key: SecretStr = SecretStr("")
+    docs_bucket: str = "agent-docs"  # private bucket, app khud bana leta hai
+    embedding_model: str = "gemini-embedding-001"  # 768-d vectors (DB mein fixed)
+    max_upload_mb: int = 20
+    max_documents: int = 100
+    chunk_chars: int = 3500  # lagbhag 800-1000 tokens
+    chunk_overlap_chars: int = 400  # lagbhag 100 tokens
+    embed_batch_size: int = 20  # ek API call mein kitne tukde
+    daily_embed_call_limit: int = 1000  # apna andaza; AI Studio mein asli limit dekho
+    search_top_k: int = 5
+    max_tool_rounds: int = 2  # ek sawaal par PDF search max kitni baar
+
+    @property
+    def docs_enabled(self) -> bool:
+        return bool(self.supabase_url.strip() and self.supabase_secret_key.get_secret_value().strip())
+
     # --- Phase 3 (abhi use nahi hota) ---
     # Morning brief mein emails ka kitna hissa Gemini ko jaaye.
     # none = bilkul nahi, subject = sirf subject + sender,

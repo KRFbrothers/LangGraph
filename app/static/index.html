@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Personal Agent (Phase 1)</title>
+<title>Personal Agent (Phase 2)</title>
 <style>
   body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 16px; }
   #log { border: 1px solid #ccc; border-radius: 8px; padding: 12px; height: 60vh; overflow-y: auto; }
@@ -12,10 +12,14 @@
   .err { color: #b00020; }
   form { display: flex; gap: 8px; margin-top: 12px; }
   input[type=text], input[type=password] { flex: 1; padding: 8px; }
+  #docs { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin-top: 16px; }
+  #docList { list-style: none; padding: 0; margin: 8px 0 0; }
+  #docList li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid #eee; }
+  .muted { color: #666; font-size: 0.9em; }
 </style>
 </head>
 <body>
-<h2>Personal Agent (Phase 1 test page)</h2>
+<h2>Personal Agent (Phase 2 test page)</h2>
 <p>
   <input id="key" type="password" placeholder="OWNER_API_KEY yahan (sirf is browser mein save hogi)">
   <button id="saveKey">Save key</button>
@@ -26,6 +30,18 @@
   <input id="msg" type="text" placeholder="Message likho... (yaad rakho: ... se memory save hoti hai)" autocomplete="off">
   <button>Bhejo</button>
 </form>
+<section id="docs">
+  <strong>Meri PDFs</strong>
+  <span id="docsNote" class="muted"></span>
+  <p>
+    <input id="pdf" type="file" accept="application/pdf,.pdf">
+    <button id="uploadBtn">Upload</button>
+    <button id="refreshDocs">Refresh</button>
+  </p>
+  <div id="uploadMsg" class="muted"></div>
+  <ul id="docList"></ul>
+  <p class="muted">Upload ke baad chat mein poochho, jaise: "meri report mein budget kitna likha hai?"</p>
+</section>
 <script>
 const log = document.getElementById('log');
 const keyInput = document.getElementById('key');
@@ -103,6 +119,56 @@ document.getElementById('f').onsubmit = async (e) => {
     }
   }
 };
+
+// ---------- Phase 2: PDFs ----------
+const STATUS = { ready: 'taiyaar', processing: 'process ho rahi', failed: 'fail', no_text: 'text nahi mila' };
+const docList = document.getElementById('docList');
+const docsNote = document.getElementById('docsNote');
+const uploadMsg = document.getElementById('uploadMsg');
+
+async function loadDocs() {
+  const key = { 'X-API-Key': keyInput.value.trim() };
+  const st = await fetch('/v1/docs/status', { headers: key });
+  if (!st.ok) { docsNote.textContent = ' (key save karke Refresh dabao)'; return; }
+  const s = await st.json();
+  if (!s.enabled) { docsNote.textContent = ' ' + (s.reason || 'PDF feature band hai.'); docList.innerHTML = ''; return; }
+  docsNote.textContent = '';
+  const r = await fetch('/v1/docs', { headers: key });
+  if (!r.ok) return;
+  const { documents } = await r.json();
+  docList.innerHTML = '';
+  if (!documents.length) { docList.innerHTML = '<li class="muted">Abhi koi PDF nahi.</li>'; return; }
+  for (const d of documents) {
+    const li = document.createElement('li');
+    const info = document.createElement('span');
+    info.textContent = `${d.filename} : ${STATUS[d.status] || d.status}` +
+      (d.page_count ? `, ${d.page_count} pages` : '') + (d.error ? ` (${d.error})` : '');
+    const del = document.createElement('button');
+    del.textContent = 'Delete';
+    del.onclick = async () => {
+      if (!confirm(`"${d.filename}" delete karein?`)) return;
+      await fetch(`/v1/docs/${d.id}`, { method: 'DELETE', headers: key });
+      loadDocs();
+    };
+    li.append(info, del); docList.appendChild(li);
+  }
+}
+
+document.getElementById('refreshDocs').onclick = loadDocs;
+document.getElementById('uploadBtn').onclick = async () => {
+  const f = document.getElementById('pdf').files[0];
+  if (!f) { uploadMsg.textContent = 'Pehle PDF chuno.'; return; }
+  uploadMsg.textContent = 'Upload aur process ho rahi hai… (badi PDF mein 1-2 minute lag sakte hain)';
+  const form = new FormData(); form.append('file', f);
+  const r = await fetch('/v1/docs/upload', { method: 'POST', headers: { 'X-API-Key': keyInput.value.trim() }, body: form });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) { uploadMsg.textContent = 'Upload fail: ' + (body.detail || r.status); return; }
+  const d = body.document;
+  uploadMsg.textContent = body.duplicate ? `"${d.filename}" pehle se hai.` : `"${d.filename}": ${STATUS[d.status] || d.status}` + (d.error ? ` (${d.error})` : '');
+  document.getElementById('pdf').value = '';
+  loadDocs();
+};
+if (keyInput.value) loadDocs();
 </script>
 </body>
 </html>
