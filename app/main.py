@@ -24,6 +24,8 @@ Server start hote hi (lifespan):
    /task wagairah bas wajah batate hain; baaki sab chalta hai.
 10. Graph compile karo (router + research ke saath), aur ek eval graph jo
    chat history save nahi karta (20 sawaalon ke test ke liye).
+11. Telegram bot (TELEGRAM_BOT_TOKEN ho to). Yahan network call nahi hota;
+   webhook test page ke "Telegram jodo" button se judta hai.
 
 Tests mein graph (aur docs) bahar se diya jaata hai, tab DB touch nahi hota.
 """
@@ -43,6 +45,7 @@ from app.api import (
     routes_docs,
     routes_evals,
     routes_google,
+    routes_telegram,
     routes_threads,
 )
 from app.config import Settings, get_settings
@@ -50,6 +53,9 @@ from app.llm.rate_limit import DailyCounter, InMemoryDailyCounter
 
 STATIC_DIR = Path(__file__).parent / "static"
 logging.basicConfig(level=logging.INFO)
+# httpx har request ka poora URL INFO par log karta hai. Telegram ka bot token
+# URL ke andar hota hai, isliye httpx ke sirf warnings/errors log honge.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger(__name__)
 
 DOCS_OFF_NO_CONFIG = (
@@ -184,6 +190,29 @@ async def _setup_brief(settings: Settings, pool, http_client, google, model, cou
     return brief, None
 
 
+def _setup_telegram(settings: Settings, http_client):
+    """TelegramBot banao, ya None (token nahi)."""
+    from app.telegram.api import TelegramAPI, webhook_secret
+    from app.telegram.bot import TelegramBot, owner_id_of
+
+    if not settings.telegram_enabled:
+        log.info("Telegram band (TELEGRAM_BOT_TOKEN nahi)")
+        return None
+    token = settings.telegram_bot_token.get_secret_value().strip()
+    owner = owner_id_of(settings.telegram_owner_id)
+    if settings.telegram_owner_id.strip() and owner is None:
+        log.warning("TELEGRAM_OWNER_ID number nahi hai; bot setup mode mein (sirf ID batata hai)")
+    bot = TelegramBot(
+        TelegramAPI(token, http_client),
+        owner,
+        webhook_secret(token),
+        recursion_limit=settings.graph_recursion_limit,
+        send_brief=settings.telegram_send_brief,
+    )
+    log.info("Telegram ready (owner %s)", "set" if owner is not None else "abhi nahi")
+    return bot
+
+
 def _setup_scheduler_auth(settings: Settings):
     from app.brief.scheduler_auth import SchedulerAuth
 
@@ -250,6 +279,7 @@ def create_app(
     brief=None,
     scheduler_auth=None,
     tasks=None,
+    telegram=None,
 ) -> FastAPI:
     settings = settings or get_settings()
 
@@ -271,6 +301,7 @@ def create_app(
             app.state.brief_disabled_reason = None if brief else BRIEF_OFF_NO_GOOGLE
             app.state.scheduler_auth = scheduler_auth
             app.state.tasks = tasks
+            app.state.telegram = telegram
             yield
             return
 
@@ -339,6 +370,7 @@ def create_app(
                 tasks=app.state.tasks,
             )
             app.state.scheduler_auth = _setup_scheduler_auth(settings)
+            app.state.telegram = _setup_telegram(settings, http_client)
             tools_model = build_chat_model(settings, tools) if tools else None
 
             def _graph(checkpointer_):
@@ -363,13 +395,14 @@ def create_app(
             await http_client.aclose()
             await pool.close()
 
-    app = FastAPI(title="Fareed ka personal agent", version="0.7.0", lifespan=lifespan)
+    app = FastAPI(title="Fareed ka personal agent", version="0.8.0", lifespan=lifespan)
     app.include_router(routes_threads.router)
     app.include_router(routes_auth.router)
     app.include_router(routes_docs.router)
     app.include_router(routes_evals.router)
     app.include_router(routes_google.router)
     app.include_router(routes_brief.router)
+    app.include_router(routes_telegram.router)
 
     @app.get("/health")
     async def health() -> dict:

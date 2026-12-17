@@ -1,0 +1,209 @@
+"""Telegram se aaye message ka kya karna hai.
+
+Sirf owner (TELEGRAM_OWNER_ID) ka, private chat ka, text message hi agent tak
+jaata hai. Baaki sab chupchaap ignore (na jawab, na Gemini call).
+
+Owner ke message:
+- /start, /help -> madad ka text (Gemini nahi)
+- /brief        -> aaj ka morning brief (bana ho to wahi, warna banta hai)
+- /id           -> tumhara Telegram user ID
+- baaki sab (/task, /tasks, /done, /note, /notes aur normal chat) -> wahi
+  graph jo test page chalata hai. Thread: "telegram-<chat id>", to chat ki
+  history Telegram ke liye alag rehti hai.
+
+TELEGRAM_OWNER_ID abhi khaali ho to bot sirf bhejne wale ko uska apna ID
+batata hai (setup ke liye), aur kuch nahi karta.
+
+Telegram ek hi message dobara bhej sakta hai (agar jawab late ho). Isliye
+pichhle update_id yaad rakhte hain, aur ek waqt mein ek hi message chalta hai.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections import deque
+
+from langchain_core.messages import HumanMessage
+
+from app.api.routes_threads import _text, dedupe_sources
+from app.graph.state import Context
+from app.telegram.api import TelegramAPI, TelegramError
+from app.telegram.format import sources_text
+
+log = logging.getLogger(__name__)
+
+HELP_TEXT = (
+    "Main tumhara personal agent hoon. Seedha sawaal likho, ya ye commands:\n"
+    "/task kaam (naya task), /tasks (list), /done number (task poora),\n"
+    "/note baat (note save), /notes (pichhle notes),\n"
+    "/brief (aaj ka morning brief), /id (tumhara Telegram ID).\n"
+    "\"yaad rakho: ...\" likhoge to wo baat yaad rakhunga."
+)
+ERROR_TEXT = "Kuch galat ho gaya. Thodi der baad try karo."
+ONLY_TEXT = "Abhi main sirf text message samajhta hoon."
+LOCAL_COMMANDS = ("/start", "/help", "/brief", "/id")
+SEEN_LIMIT = 200
+
+
+def owner_id_of(raw: str) -> int | None:
+    """TELEGRAM_OWNER_ID text -> number. Khaali ya galat = None."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
+def normalize_command(text: str) -> str:
+    """'/task@MeraBot kaam' -> '/task kaam' (Telegram kabhi bot ka naam jodta hai)."""
+    text = text.strip()
+    if not text.startswith("/"):
+        return text
+    first, _, rest = text.partition(" ")
+    first = first.split("@", 1)[0].lower()
+    return f"{first} {rest.strip()}".strip()
+
+
+class TelegramBot:
+    def __init__(
+        self,
+        api: TelegramAPI,
+        owner_id: int | None,
+        secret: str,
+        *,
+        recursion_limit: int = 12,
+        send_brief: bool = True,
+        typing_every: float = 4.0,
+    ):
+        self.api = api
+        self.owner_id = owner_id
+        self.secret = secret
+        self.recursion_limit = recursion_limit
+        self.send_brief_enabled = send_brief
+        self._typing_every = typing_every
+        self._seen: deque[int] = deque(maxlen=SEEN_LIMIT)
+        self._lock = asyncio.Lock()
+
+    # --- webhook se aaya update ---
+
+    def _is_new(self, update_id) -> bool:
+        if not isinstance(update_id, int):
+            return True
+        if update_id in self._seen:
+            return False
+        self._seen.append(update_id)
+        return True
+
+    async def handle_update(
+        self, update: dict, *, graph=None, brief=None, brief_off_reason: str | None = None
+    ) -> str:
+        """Ek update sambhalo. Lautata hai kya hua (tests aur logs ke liye)."""
+        if not self._is_new(update.get("update_id")):
+            return "duplicate"
+        msg = update.get("message")
+        if not isinstance(msg, dict):
+            return "ignored"
+        chat = msg.get("chat") or {}
+        sender = msg.get("from") or {}
+        if chat.get("type") != "private" or not isinstance(sender.get("id"), int):
+            return "ignored"
+        chat_id = chat.get("id")
+        if not isinstance(chat_id, int):
+            return "ignored"
+
+        if self.owner_id is None:
+            # Setup mode: sirf ID batao, agent tak kuch nahi jaata.
+            await self.api.send_text(
+                chat_id,
+                f"Tumhara Telegram user ID: {sender['id']}\n"
+                "Cloud Run mein TELEGRAM_OWNER_ID mein yahi number daalo. "
+                "Tab tak main kisi ka message agent tak nahi bhejta.",
+            )
+            return "setup"
+        if sender["id"] != self.owner_id:
+            log.info("Telegram: anjaan user ka message ignore kiya")
+            return "ignored"
+
+        text = msg.get("text")
+        if not isinstance(text, str) or not text.strip():
+            await self.api.send_text(chat_id, ONLY_TEXT)
+            return "not_text"
+
+        text = normalize_command(text)
+        async with self._lock:
+            try:
+                reply = await self._reply(chat_id, text, graph, brief, brief_off_reason)
+            except Exception:  # noqa: BLE001 - user ko saaf error, logs mein detail
+                log.exception("Telegram: jawab banane mein error")
+                reply = ERROR_TEXT
+            await self.api.send_text(chat_id, reply)
+        return "answered"
+
+    async def _reply(self, chat_id: int, text: str, graph, brief, brief_off_reason) -> str:
+        cmd = text.split(None, 1)[0]
+        if cmd in ("/start", "/help"):
+            return HELP_TEXT
+        if cmd == "/id":
+            return f"Tumhara Telegram user ID: {chat_id}"
+        if cmd == "/brief":
+            if brief is None:
+                return brief_off_reason or "Morning brief band hai."
+            rec, _cached = await self._with_typing(chat_id, brief.run())
+            return rec.text
+        if graph is None:
+            return "Agent abhi ready nahi. Thodi der baad try karo."
+        return await self._with_typing(chat_id, self._ask_graph(graph, chat_id, text))
+
+    async def _ask_graph(self, graph, chat_id: int, text: str) -> str:
+        config = {
+            "configurable": {"thread_id": f"telegram-{chat_id}"},
+            "recursion_limit": self.recursion_limit,
+        }
+        values = await graph.ainvoke(
+            {"messages": [HumanMessage(content=text)], "client": "telegram"},
+            config,
+            context=Context(),
+        )
+        msgs = (values or {}).get("messages", [])
+        answer = _text(msgs[-1].content) if msgs and msgs[-1].type == "ai" else ""
+        answer = answer.strip() or "(khaali jawab)"
+        extra = sources_text(dedupe_sources((values or {}).get("sources")))
+        return f"{answer}\n\n{extra}" if extra else answer
+
+    async def _with_typing(self, chat_id: int, coro):
+        """Kaam chalte waqt Telegram mein 'typing...' dikhao (har kuch second)."""
+
+        async def keep_typing():
+            while True:
+                await self.api.typing(chat_id)
+                await asyncio.sleep(self._typing_every)
+
+        typing_task = asyncio.create_task(keep_typing())
+        try:
+            return await coro
+        finally:
+            typing_task.cancel()
+            try:
+                await typing_task
+            except asyncio.CancelledError:
+                pass
+
+    # --- morning brief Telegram par ---
+
+    @property
+    def can_send_brief(self) -> bool:
+        return self.send_brief_enabled and self.owner_id is not None
+
+    async def send_brief(self, day: str, text: str) -> bool:
+        """Brief owner ko bhejo. Fail ho to False (brief job phir bhi pass)."""
+        if not self.can_send_brief:
+            return False
+        try:
+            await self.api.send_text(self.owner_id, f"**Subah ka brief ({day})**\n\n{text}")
+        except TelegramError as exc:
+            log.warning("Brief Telegram par nahi gaya: %s", exc)
+            return False
+        return True

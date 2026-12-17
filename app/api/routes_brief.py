@@ -9,6 +9,10 @@ Job endpoint ko do log chala sakte hain:
 - Cloud Scheduler, apne Google OIDC token ke saath (BRIEF_SCHEDULER_SA wala
   service account). Dekho app/brief/scheduler_auth.py.
 `force=true` (dobara banao, Gemini ki ek aur call) sirf owner ke liye.
+
+Telegram bot juda ho (aur TELEGRAM_SEND_BRIEF on) to Scheduler wali call par
+brief Telegram par bhi jaata hai. Test page ke button par nahi (Telegram mein
+/brief likho). Telegram fail ho to bhi job pass (brief DB mein save hai).
 """
 
 from __future__ import annotations
@@ -78,6 +82,7 @@ def _out(rec) -> BriefOut:
 
 @router.post(JOB_PATH, response_model=BriefRunOut)
 async def run_morning_brief(
+    request: Request,
     force: bool = False,
     caller: str = Depends(job_caller),
     brief: MorningBrief = Depends(get_brief),
@@ -89,7 +94,11 @@ async def run_morning_brief(
     except BriefError as exc:
         # 503 par Cloud Scheduler khud dobara try karta hai (retry setting ho to).
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
-    return BriefRunOut(brief=_out(rec), cached=cached)
+    telegram_sent = None
+    bot = getattr(request.app.state, "telegram", None)
+    if caller == "scheduler" and bot is not None and bot.can_send_brief:
+        telegram_sent = await bot.send_brief(rec.day.isoformat(), rec.text)
+    return BriefRunOut(brief=_out(rec), cached=cached, telegram_sent=telegram_sent)
 
 
 @router.get("/v1/briefs/today", response_model=BriefToday)

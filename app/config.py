@@ -128,6 +128,21 @@ class Settings(BaseSettings):
     morning_brief_followup_days: int = 3
     morning_brief_max_followups: int = 8
 
+    # --- Telegram bot ---
+    # BotFather se mila token. SECRET hai. Khaali = Telegram band, baaki sab pehle jaisa.
+    telegram_bot_token: SecretStr = SecretStr("")
+    # Tumhara Telegram user ID (sirf number). Sirf isi account ke message agent tak jaate hain.
+    # Khaali = bot sirf bhejne wale ko uska ID batata hai (setup ke liye). Ye secret nahi hai.
+    telegram_owner_id: str = ""
+    # Khaali = app khud banata hai: https://<cloud-run-url>/v1/telegram/webhook
+    telegram_webhook_url: str = ""
+    # Cloud Scheduler wala subah ka brief Telegram par bhi bhejo.
+    telegram_send_brief: bool = True
+
+    @property
+    def telegram_enabled(self) -> bool:
+        return bool(self.telegram_bot_token.get_secret_value().strip())
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -16,7 +16,7 @@
   #docList { list-style: none; padding: 0; margin: 8px 0 0; }
   #docList li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid #eee; }
   .muted { color: #666; font-size: 0.9em; }
-  #google, #brief { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin-top: 16px; }
+  #google, #brief, #telegram { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin-top: 16px; }
   #briefText { white-space: pre-wrap; margin-top: 8px; }
   #evals { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin-top: 16px; }
   #evalList { list-style: none; padding: 0; margin: 8px 0 0; }
@@ -79,6 +79,14 @@
   </p>
   <div id="briefMsg" class="muted"></div>
   <div id="briefText"></div>
+</section>
+<section id="telegram">
+  <strong>Telegram bot</strong>
+  <p class="muted">Phone par Telegram se chat, /task commands aur subah ka brief. Sirf tumhara
+    Telegram account (TELEGRAM_OWNER_ID) chala sakta hai; baaki logon ke message ignore hote hain.</p>
+  <div id="tgNote" class="muted"></div>
+  <p><button id="tgConnect">Telegram jodo</button> <button id="tgStatus">Status dekho</button></p>
+  <div id="tgMsg" class="muted"></div>
 </section>
 <section id="evals">
   <strong>Test: 20 sawaal</strong>
@@ -337,6 +345,35 @@ document.getElementById('briefRun').onclick = async () => {
 };
 if (keyInput.value) loadBrief();
 document.getElementById('saveKey').addEventListener('click', loadBrief);
+
+// ---------- Telegram bot ----------
+const tgNote = document.getElementById('tgNote');
+const tgMsg = document.getElementById('tgMsg');
+async function loadTelegram() {
+  const r = await fetch('/v1/telegram/status', { headers: headers() });
+  if (!r.ok) { tgNote.textContent = r.status === 401 ? 'Key check karo.' : ''; return; }
+  const s = await r.json();
+  if (!s.enabled) { tgNote.textContent = s.reason || 'Telegram band hai.'; return; }
+  const parts = [];
+  if (s.bot_username) parts.push(`Bot: @${s.bot_username}.`);
+  parts.push(s.webhook_ok ? 'Webhook juda hai.' : 'Webhook abhi nahi juda: "Telegram jodo" dabao.');
+  parts.push(s.owner_set ? 'Owner ID set hai.' : 'Owner ID abhi nahi.');
+  parts.push(s.send_brief ? 'Subah ka brief Telegram par aayega.' : 'Subah ka brief Telegram par nahi jaayega.');
+  if (s.last_error) parts.push(`Telegram ka pichhla error: ${s.last_error}`);
+  if (s.reason) parts.push(s.reason);
+  tgNote.textContent = parts.join(' ');
+}
+document.getElementById('tgStatus').onclick = loadTelegram;
+document.getElementById('tgConnect').onclick = async () => {
+  tgMsg.textContent = 'Jod rahe hain…';
+  const r = await fetch('/v1/telegram/connect', { method: 'POST', headers: headers() });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) { tgMsg.textContent = 'Nahi juda: ' + (body.detail || r.status); return; }
+  tgMsg.textContent = `Webhook juda (@${body.bot_username}). ` + (body.note || '');
+  loadTelegram();
+};
+if (keyInput.value) loadTelegram();
+document.getElementById('saveKey').addEventListener('click', loadTelegram);
 
 // ---------- Phase 2: 20 sawaalon ka test ----------
 const evalList = document.getElementById('evalList');

@@ -278,11 +278,35 @@ Chaho to Cloud Run mein `MORNING_BRIEF_FOLLOWUP_DAYS` badlo (default 3, 0 = band
 Dhyan do: brief din mein ek baar banta hai. Aaj ka brief ban chuka ho to naye tasks dekhne ke liye
 test page par "Abhi banao" dabao.
 
+## Telegram bot
+
+Agent se phone par Telegram mein baat karo. Bot sirf tumhari baat sunta hai (tumhara Telegram user ID),
+baaki sab ko chup-chaap ignore karta hai. Groups mein kaam nahi karta.
+
+Commands: `/task`, `/tasks`, `/done`, `/note`, `/notes` (same jaise test page par), `/brief` (aaj ka brief), `/id`, `/help`.
+Baaki kuch bhi likho to normal chat (PDF, web search sab).
+Roz subah Cloud Scheduler wala brief Telegram par bhi aata hai (`TELEGRAM_SEND_BRIEF=false` se band).
+
+Setup (ek baar):
+
+1. Telegram mein `@BotFather` kholo, `/newbot` bhejo, naam aur username do (username `bot` par khatam hona chahiye).
+   Wo ek token dega. Ye SECRET hai: kisi chat mein paste mat karo.
+2. Cloud Run > service > "Edit & deploy new revision" > Variables & Secrets: `TELEGRAM_BOT_TOKEN` = wo token. Deploy.
+3. Test page kholo, API key daalo, "Telegram jodo" dabao. Bot ka naam dikhega.
+4. Telegram mein apna bot kholo, Start dabao, kuch bhi likho. Bot tumhara user ID (number) bhejega.
+5. Cloud Run mein `TELEGRAM_OWNER_ID` = wo number. Deploy.
+6. Test page par phir "Telegram jodo" dabao. Telegram mein "Bot jud gaya" message aana chahiye.
+   Ab chat karo, ya `/task` aur `/brief` try karo.
+
+Kaise kaam karta hai: Telegram har message Cloud Run ke `/v1/telegram/webhook` par bhejta hai (webhook).
+Ek secret header check hota hai jo token se banta hai, to koi aur is URL par fake message nahi bhej sakta.
+"Status dekho" button batata hai webhook theek hai ya nahi, aur Telegram ka aakhri error.
+
 ## Agle phases
 
 - Phase 2 (ye PR): PDF upload + search. Baaki: web search, router, 20-sawaal wali eval list
 - Phase 3: Gmail + Calendar morning brief (Cloud Scheduler se roz 7 baje), notes/tasks/follow-ups
-- Phase 4: Telegram bot (Approve/Reject buttons)
+- Phase 4: Telegram bot (chat, commands, brief: ho gaya). Baaki: Approve/Reject buttons
 - Phase 5: Google Drive folder sync, Dua AI ke liye clean API
 
 ## Secrets ka rule
