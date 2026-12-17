@@ -108,11 +108,21 @@ class Settings(BaseSettings):
             and self.google_oauth_client_secret.get_secret_value().strip()
         )
 
-    # --- Phase 3: morning brief (PR B mein use hoga) ---
+    # --- Phase 3: morning brief ---
     # Morning brief mein emails ka kitna hissa Gemini ko jaaye.
     # none = bilkul nahi, subject = sirf subject + sender,
     # snippet = subject + sender + pehli kuch lines.
     morning_brief_email_mode: Literal["none", "subject", "snippet"] = "none"
+    morning_brief_max_mails: int = 20  # pichhle 24 ghante ke max kitne unread mails
+    # "Aaj" kis timezone ke hisaab se (Cloud Run khud UTC mein chalta hai).
+    brief_timezone: str = "Asia/Kolkata"
+    # Cloud Scheduler wale service account ka email. Sirf isi ke token se
+    # /v1/jobs/morning-brief chalega. Khaali = sirf owner key se (test page button).
+    # Ye SECRET nahi hai.
+    brief_scheduler_sa: str = ""
+    # Khaali = app khud banata hai: https://<cloud-run-url>/v1/jobs/morning-brief
+    # (Scheduler mein OIDC "audience" khaali chhodo to wo yahi URL bhejta hai.)
+    brief_job_audience: str = ""
 
 
 @lru_cache

@@ -16,7 +16,11 @@ Server start hote hi (lifespan):
 7. Phase 3: Google connect (Gmail + Calendar, sirf padhna) taiyaar karo.
    GOOGLE_OAUTH_CLIENT_ID/SECRET na hon to sirf ye band; baaki sab chalta hai.
    Yahan network call nahi hota.
-8. Graph compile karo (router + research ke saath), aur ek eval graph jo
+8. Phase 3: morning brief taiyaar karo (Google connect + refresh token ho to).
+   morning_briefs table banao; na bane to briefs memory mein (restart par
+   gayab), par brief phir bhi banta hai. BRIEF_SCHEDULER_SA ho to Cloud
+   Scheduler ka token maana jaata hai.
+9. Graph compile karo (router + research ke saath), aur ek eval graph jo
    chat history save nahi karta (20 sawaalon ke test ke liye).
 
 Tests mein graph (aur docs) bahar se diya jaata hai, tab DB touch nahi hota.
@@ -31,7 +35,14 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 
-from app.api import routes_auth, routes_docs, routes_evals, routes_google, routes_threads
+from app.api import (
+    routes_auth,
+    routes_brief,
+    routes_docs,
+    routes_evals,
+    routes_google,
+    routes_threads,
+)
 from app.config import Settings, get_settings
 from app.llm.rate_limit import DailyCounter, InMemoryDailyCounter
 
@@ -49,6 +60,15 @@ DRIVE_OFF_NO_CONFIG = (
 GOOGLE_OFF_NO_CONFIG = (
     "Google connect band hai: Cloud Run mein GOOGLE_OAUTH_CLIENT_ID aur "
     "GOOGLE_OAUTH_CLIENT_SECRET daalo."
+)
+
+BRIEF_OFF_NO_GOOGLE = (
+    "Morning brief band hai: pehle Google connect chalu karo "
+    "(Cloud Run mein GOOGLE_OAUTH_CLIENT_ID aur GOOGLE_OAUTH_CLIENT_SECRET)."
+)
+BRIEF_OFF_NO_TOKEN = (
+    "Morning brief band hai: Cloud Run mein GOOGLE_REFRESH_TOKEN daalo "
+    "(test page > Google connect karo)."
 )
 
 
@@ -110,6 +130,45 @@ def _setup_google(settings: Settings, http_client):
     return google, None
 
 
+async def _setup_brief(settings: Settings, pool, http_client, google, model, counter):
+    """MorningBrief banao. (brief ya None, band hone ki wajah)."""
+    from app.brief.clock import brief_tz
+    from app.brief.service import MorningBrief
+    from app.brief.store import InMemoryBriefStore, PostgresBriefStore, ensure_briefs_table
+    from app.google.calendar import CalendarReader
+    from app.google.gmail import GmailReader
+
+    if google is None:
+        return None, BRIEF_OFF_NO_GOOGLE
+    if not google.connected:
+        return None, BRIEF_OFF_NO_TOKEN
+    try:
+        await ensure_briefs_table(pool, settings.db_schema)
+        store = PostgresBriefStore(pool, settings.db_schema)
+    except Exception:  # noqa: BLE001 - table ki wajah se brief band nahi karna
+        log.exception("morning_briefs table nahi bani; briefs sirf memory mein rahenge")
+        store = InMemoryBriefStore()
+    brief = MorningBrief(
+        GmailReader(http_client, google),
+        CalendarReader(http_client, google),
+        model,
+        counter,
+        store,
+        brief_tz(settings.brief_timezone),
+        email_mode=settings.morning_brief_email_mode,
+        max_mails=settings.morning_brief_max_mails,
+    )
+    log.info("Morning brief ready (email mode=%s)", settings.morning_brief_email_mode)
+    return brief, None
+
+
+def _setup_scheduler_auth(settings: Settings):
+    from app.brief.scheduler_auth import SchedulerAuth
+
+    sa = settings.brief_scheduler_sa.strip()
+    return SchedulerAuth(sa) if sa else None
+
+
 async def _setup_docs(settings: Settings, pool, http_client, embed_counter: DailyCounter):
     """DocService banao. Fail ho to (None, wajah) lautao, app crash nahi."""
     from app.rag.embed import GeminiEmbedder
@@ -166,6 +225,8 @@ def create_app(
     web_enabled=False,
     drive_sync=None,
     google=None,
+    brief=None,
+    scheduler_auth=None,
 ) -> FastAPI:
     settings = settings or get_settings()
 
@@ -183,6 +244,9 @@ def create_app(
             app.state.drive_disabled_reason = None if drive_sync else DRIVE_OFF_NO_CONFIG
             app.state.google = google
             app.state.google_disabled_reason = None if google else GOOGLE_OFF_NO_CONFIG
+            app.state.brief = brief
+            app.state.brief_disabled_reason = None if brief else BRIEF_OFF_NO_GOOGLE
+            app.state.scheduler_auth = scheduler_auth
             yield
             return
 
@@ -243,6 +307,10 @@ def create_app(
             if researcher.web_on:
                 tools.append(make_web_tool(researcher.search_web))
             chat_model = build_chat_model(settings)
+            app.state.brief, app.state.brief_disabled_reason = await _setup_brief(
+                settings, pool, http_client, app.state.google, chat_model, app.state.counter
+            )
+            app.state.scheduler_auth = _setup_scheduler_auth(settings)
             tools_model = build_chat_model(settings, tools) if tools else None
 
             def _graph(checkpointer_):
@@ -266,12 +334,13 @@ def create_app(
             await http_client.aclose()
             await pool.close()
 
-    app = FastAPI(title="Fareed ka personal agent", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="Fareed ka personal agent", version="0.6.0", lifespan=lifespan)
     app.include_router(routes_threads.router)
     app.include_router(routes_auth.router)
     app.include_router(routes_docs.router)
     app.include_router(routes_evals.router)
     app.include_router(routes_google.router)
+    app.include_router(routes_brief.router)
 
     @app.get("/health")
     async def health() -> dict:

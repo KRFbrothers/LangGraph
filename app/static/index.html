@@ -16,6 +16,8 @@
   #docList { list-style: none; padding: 0; margin: 8px 0 0; }
   #docList li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid #eee; }
   .muted { color: #666; font-size: 0.9em; }
+  #google, #brief { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin-top: 16px; }
+  #briefText { white-space: pre-wrap; margin-top: 8px; }
   #evals { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin-top: 16px; }
   #evalList { list-style: none; padding: 0; margin: 8px 0 0; }
   #evalList li { padding: 6px 0; border-bottom: 1px solid #eee; }
@@ -63,6 +65,18 @@
     <button id="googleCheck">Google check karo</button>
   </p>
   <div id="googleMsg" class="muted"></div>
+</section>
+<section id="brief">
+  <strong>Aaj ka brief</strong>
+  <p class="muted">Roz subah Cloud Scheduler isse khud banata hai. Yahan se bhi bana sakte ho
+    (ek Gemini call; aaj ka brief pehle se bana ho to wahi dikhta hai, nayi call nahi).</p>
+  <div id="briefNote" class="muted"></div>
+  <p>
+    <button id="briefLoad">Aaj ka brief dekho</button>
+    <button id="briefRun">Abhi banao</button>
+  </p>
+  <div id="briefMsg" class="muted"></div>
+  <div id="briefText"></div>
 </section>
 <section id="evals">
   <strong>Test: 20 sawaal</strong>
@@ -286,6 +300,41 @@ document.getElementById('googleCheck').onclick = async () => {
 };
 if (keyInput.value) loadGoogle();
 document.getElementById('saveKey').addEventListener('click', loadGoogle);
+
+// ---------- Phase 3: morning brief ----------
+const briefNote = document.getElementById('briefNote');
+const briefMsg = document.getElementById('briefMsg');
+const briefText = document.getElementById('briefText');
+function showBrief(b) {
+  if (!b) { briefText.textContent = ''; briefMsg.textContent = 'Aaj ka brief abhi nahi bana.'; return; }
+  const when = new Date(b.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  briefMsg.textContent = `${b.day}, ${when} par bana. Events: ${b.event_count}, mails: ${b.mail_count}`
+    + (b.used_llm ? '' : ' (Gemini ke bina seedhi list)');
+  briefText.innerHTML = renderMd(b.text);
+}
+async function loadBrief() {
+  const r = await fetch('/v1/briefs/today', { headers: headers() });
+  if (!r.ok) { briefNote.textContent = r.status === 401 ? 'Key check karo.' : ''; return; }
+  const s = await r.json();
+  if (!s.enabled) { briefNote.textContent = s.reason || 'Morning brief band hai.'; showBrief(null); return; }
+  briefNote.textContent = `Email mode: ${s.email_mode}. Scheduler: `
+    + (s.scheduler_ready ? 'BRIEF_SCHEDULER_SA set hai.' : 'abhi set nahi (sirf button se banega).');
+  showBrief(s.brief);
+}
+document.getElementById('briefLoad').onclick = loadBrief;
+document.getElementById('briefRun').onclick = async () => {
+  const btn = document.getElementById('briefRun');
+  btn.disabled = true; briefMsg.textContent = 'Ban raha hai… (Gmail + Calendar + Gemini, 10-30 second)';
+  try {
+    const r = await fetch('/v1/jobs/morning-brief', { method: 'POST', headers: headers() });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) { briefMsg.textContent = 'Nahi bana: ' + (body.detail || r.status); return; }
+    showBrief(body.brief);
+    if (body.cached) briefMsg.textContent += ' (pehle se bana hua, nayi Gemini call nahi hui)';
+  } finally { btn.disabled = false; }
+};
+if (keyInput.value) loadBrief();
+document.getElementById('saveKey').addEventListener('click', loadBrief);
 
 // ---------- Phase 2: 20 sawaalon ka test ----------
 const evalList = document.getElementById('evalList');
