@@ -1,5 +1,9 @@
 """Graph: load_context -> [router -> research?] -> chat -> (tools -> chat)* -> save_memory.
 
+Phase 3 (PR C): message "/task", "/tasks", "/done", "/note" ya "/notes" se
+shuru ho to graph seedha `commands` node par jaata hai aur wahin khatam
+(START -> commands -> END). Isme Gemini call nahi hota.
+
 - load_context: Store se owner ke saved facts padhta hai (long-term memory).
 - router (Phase 2, web search ke saath): rules se route chunta hai:
   pdf / web / both / chat / auto (dekho app/graph/router.py).
@@ -9,6 +13,7 @@
 - tools (Phase 2): "auto" route mein model khud PDF ya web search maang
   sakta hai; search chala ke result wapas chat ko deta hai. Ek sawaal par max `max_tool_rounds` baar,
   taaki loop mein free quota na khaaye.
+- commands (Phase 3): tasks/notes save ya list (dekho app/tasks/commands.py).
 - save_memory: agar user ne "yaad rakho: ..." likha, to wo line Store mein
   save karta hai. Isme extra LLM call nahi hota (free quota bachta hai).
 
@@ -41,6 +46,7 @@ from app.graph.router import SEARCH_ROUTES, decide_route
 from app.graph.state import AgentState, Context
 from app.graph.tools import DOCS_TOOL_NAME, WEB_TOOL_NAME
 from app.llm.rate_limit import DailyCounter, DailyLimitReached
+from app.tasks.commands import TaskCommands, command_of
 
 MEMORY_PREFIXES = ("yaad rakho:", "remember:")
 MAX_FACTS = 50
@@ -158,6 +164,7 @@ def build_graph(
     tools_model: BaseChatModel | Runnable | None = None,
     max_tool_rounds: int = 2,
     researcher: Researcher | None = None,
+    task_commands: TaskCommands | None = None,
 ):
     """Graph compile karke deta hai. Tests isme fake model bhejte hain.
 
@@ -291,11 +298,30 @@ def build_graph(
         )
         return {}
 
+    async def commands(state: AgentState) -> dict:
+        reply = await task_commands.handle(_last_human_text(state))
+        # Pichhle sawaal ke search results/sources is jawab ke saath na dikhen.
+        return {
+            "messages": [AIMessage(content=reply)],
+            "route": "command",
+            "route_reason": "task/note command",
+            "research_text": "",
+            "sources": [],
+        }
+
+    def entry(state: AgentState) -> str:
+        return "commands" if command_of(_last_human_text(state)) else "load_context"
+
     builder = StateGraph(AgentState, context_schema=Context)
     builder.add_node("load_context", load_context)
     builder.add_node("chat", chat)
     builder.add_node("save_memory", save_memory)
-    builder.add_edge(START, "load_context")
+    if task_commands is not None:
+        builder.add_node("commands", commands)
+        builder.add_conditional_edges(START, entry, ["commands", "load_context"])
+        builder.add_edge("commands", END)
+    else:
+        builder.add_edge(START, "load_context")
     if researcher is not None:
         builder.add_node("router", router)
         builder.add_node("research", research)

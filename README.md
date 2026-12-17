@@ -252,6 +252,32 @@ Agar Cloud Run ke liye apna domain lagao, to Scheduler wala URL hi `BRIEF_JOB_AU
 Kaun job chala sakta hai: tum (API key ya login), ya sirf `BRIEF_SCHEDULER_SA` wala Scheduler.
 Scheduler "force" (dobara banao) nahi kar sakta.
 
+## Phase 3, PR C: Tasks, notes aur follow-ups
+
+Chat mein ye commands likho. Inme Gemini call nahi hota (free quota bachta hai):
+
+| Command | Kaam |
+|---|---|
+| `/task Ravi ko invoice bhejna` | naya task, number milta hai (jaise #3) |
+| `/tasks` | khule tasks ki list |
+| `/done 3` | task #3 poora |
+| `/note Wifi ka plan 999 ka` | note save |
+| `/notes` | pichhle 10 notes |
+
+Morning brief mein 2 naye hisse:
+
+- **Aaj ke tasks**: tumhare khule tasks
+- **Follow-up baaki**: tumne mail bheja, 3+ din se jawab nahi aaya (pichhle 14 din ke bheje mails mein se)
+
+Follow-up ke liye Gemini ko sirf kisko (naam), subject aur kitne din jaata hai. Mail ka andar ka text nahi.
+`MORNING_BRIEF_EMAIL_MODE=none` ho to follow-ups band rehte hain.
+
+Setup: kuch naya nahi. `tasks` aur `notes` tables app khud banata hai (Supabase "LangGraph Agent" mein).
+Chaho to Cloud Run mein `MORNING_BRIEF_FOLLOWUP_DAYS` badlo (default 3, 0 = band).
+
+Dhyan do: brief din mein ek baar banta hai. Aaj ka brief ban chuka ho to naye tasks dekhne ke liye
+test page par "Abhi banao" dabao.
+
 ## Agle phases
 
 - Phase 2 (ye PR): PDF upload + search. Baaki: web search, router, 20-sawaal wali eval list

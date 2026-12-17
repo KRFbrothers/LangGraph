@@ -20,7 +20,9 @@ Server start hote hi (lifespan):
    morning_briefs table banao; na bane to briefs memory mein (restart par
    gayab), par brief phir bhi banta hai. BRIEF_SCHEDULER_SA ho to Cloud
    Scheduler ka token maana jaata hai.
-9. Graph compile karo (router + research ke saath), aur ek eval graph jo
+9. Phase 3 (PR C): tasks aur notes ki tables banao. Na banein to chat mein
+   /task wagairah bas wajah batate hain; baaki sab chalta hai.
+10. Graph compile karo (router + research ke saath), aur ek eval graph jo
    chat history save nahi karta (20 sawaalon ke test ke liye).
 
 Tests mein graph (aur docs) bahar se diya jaata hai, tab DB touch nahi hota.
@@ -60,6 +62,10 @@ DRIVE_OFF_NO_CONFIG = (
 GOOGLE_OFF_NO_CONFIG = (
     "Google connect band hai: Cloud Run mein GOOGLE_OAUTH_CLIENT_ID aur "
     "GOOGLE_OAUTH_CLIENT_SECRET daalo."
+)
+
+TASKS_OFF_NO_TABLE = (
+    "Tasks abhi band hain: database mein tasks table nahi ban paayi (Cloud Run logs dekho)."
 )
 
 BRIEF_OFF_NO_GOOGLE = (
@@ -130,7 +136,20 @@ def _setup_google(settings: Settings, http_client):
     return google, None
 
 
-async def _setup_brief(settings: Settings, pool, http_client, google, model, counter):
+async def _setup_tasks(settings: Settings, pool):
+    """Tasks/notes store. (store ya None, band hone ki wajah)."""
+    from app.tasks.store import PostgresTaskStore, ensure_tasks_tables
+
+    try:
+        await ensure_tasks_tables(pool, settings.db_schema)
+    except Exception:  # noqa: BLE001 - tasks ki wajah se chat band nahi karna
+        log.exception("tasks/notes tables nahi bani; tasks band")
+        return None, TASKS_OFF_NO_TABLE
+    log.info("Tasks + notes ready")
+    return PostgresTaskStore(pool, settings.db_schema), None
+
+
+async def _setup_brief(settings: Settings, pool, http_client, google, model, counter, tasks=None):
     """MorningBrief banao. (brief ya None, band hone ki wajah)."""
     from app.brief.clock import brief_tz
     from app.brief.service import MorningBrief
@@ -157,6 +176,9 @@ async def _setup_brief(settings: Settings, pool, http_client, google, model, cou
         brief_tz(settings.brief_timezone),
         email_mode=settings.morning_brief_email_mode,
         max_mails=settings.morning_brief_max_mails,
+        tasks=tasks,
+        followup_days=settings.morning_brief_followup_days,
+        max_followups=settings.morning_brief_max_followups,
     )
     log.info("Morning brief ready (email mode=%s)", settings.morning_brief_email_mode)
     return brief, None
@@ -227,6 +249,7 @@ def create_app(
     google=None,
     brief=None,
     scheduler_auth=None,
+    tasks=None,
 ) -> FastAPI:
     settings = settings or get_settings()
 
@@ -247,6 +270,7 @@ def create_app(
             app.state.brief = brief
             app.state.brief_disabled_reason = None if brief else BRIEF_OFF_NO_GOOGLE
             app.state.scheduler_auth = scheduler_auth
+            app.state.tasks = tasks
             yield
             return
 
@@ -260,6 +284,7 @@ def create_app(
         from app.graph.research import Researcher
         from app.graph.tools import make_docs_tool, make_web_tool
         from app.llm.models import build_chat_model
+        from app.tasks.commands import TaskCommands
         from app.web.search import TavilySearch
 
         pool = make_pool(settings)
@@ -307,8 +332,11 @@ def create_app(
             if researcher.web_on:
                 tools.append(make_web_tool(researcher.search_web))
             chat_model = build_chat_model(settings)
+            app.state.tasks, tasks_off = await _setup_tasks(settings, pool)
+            task_commands = TaskCommands(app.state.tasks, tasks_off)
             app.state.brief, app.state.brief_disabled_reason = await _setup_brief(
-                settings, pool, http_client, app.state.google, chat_model, app.state.counter
+                settings, pool, http_client, app.state.google, chat_model, app.state.counter,
+                tasks=app.state.tasks,
             )
             app.state.scheduler_auth = _setup_scheduler_auth(settings)
             tools_model = build_chat_model(settings, tools) if tools else None
@@ -324,6 +352,7 @@ def create_app(
                     tools_model=tools_model,
                     max_tool_rounds=settings.max_tool_rounds,
                     researcher=researcher,
+                    task_commands=task_commands,
                 )
 
             app.state.graph = _graph(checkpointer)
@@ -334,7 +363,7 @@ def create_app(
             await http_client.aclose()
             await pool.close()
 
-    app = FastAPI(title="Fareed ka personal agent", version="0.6.0", lifespan=lifespan)
+    app = FastAPI(title="Fareed ka personal agent", version="0.7.0", lifespan=lifespan)
     app.include_router(routes_threads.router)
     app.include_router(routes_auth.router)
     app.include_router(routes_docs.router)
