@@ -31,6 +31,10 @@ def make_pool(settings: Settings) -> AsyncConnectionPool:
         max_size=settings.db_pool_max_size,
         open=False,
         configure=configure,
+        # Dene se pehle connection check karo. Cloud Run idle hone par ya Supabase
+        # pooler ke band karne par purana connection toot jaata hai; bina check ke
+        # wahi toota connection milta aur request error deti.
+        check=AsyncConnectionPool.check_connection,
         kwargs={
             "autocommit": True,  # LangGraph Postgres saver ko yahi chahiye
             "prepare_threshold": 0,  # pooler ke saath prepared statements band

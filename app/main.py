@@ -385,6 +385,7 @@ def create_app(
                     max_tool_rounds=settings.max_tool_rounds,
                     researcher=researcher,
                     task_commands=task_commands,
+                    brief_on=app.state.brief is not None,
                 )
 
             app.state.graph = _graph(checkpointer)

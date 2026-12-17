@@ -41,8 +41,18 @@ HELP_TEXT = (
     "\"yaad rakho: ...\" likhoge to wo baat yaad rakhunga."
 )
 ERROR_TEXT = "Kuch galat ho gaya. Thodi der baad try karo."
+SLOW_TEXT = "Jawab mein bahut der lag gayi, isliye rok diya. Thodi der baad dobara bhejo."
+ANSWER_TIMEOUT = 90.0  # seconds; isse zyada laga to rok do (agla message atka na rahe)
 ONLY_TEXT = "Abhi main sirf text message samajhta hoon."
 LOCAL_COMMANDS = ("/start", "/help", "/brief", "/id")
+
+
+def error_text(text: str, exc: BaseException) -> str:
+    """Kis message par error aaya aur kis type ka, taaki pata chale kya toota."""
+    short = " ".join(text.split())
+    if len(short) > 40:
+        short = short[:40] + "..."
+    return f"\"{short}\" ka jawab nahi bana (error: {type(exc).__name__}). {ERROR_TEXT}"
 SEEN_LIMIT = 200
 
 
@@ -77,6 +87,7 @@ class TelegramBot:
         recursion_limit: int = 12,
         send_brief: bool = True,
         typing_every: float = 4.0,
+        answer_timeout: float = ANSWER_TIMEOUT,
     ):
         self.api = api
         self.owner_id = owner_id
@@ -84,6 +95,7 @@ class TelegramBot:
         self.recursion_limit = recursion_limit
         self.send_brief_enabled = send_brief
         self._typing_every = typing_every
+        self._answer_timeout = answer_timeout
         self._seen: deque[int] = deque(maxlen=SEEN_LIMIT)
         self._lock = asyncio.Lock()
 
@@ -135,10 +147,20 @@ class TelegramBot:
         text = normalize_command(text)
         async with self._lock:
             try:
-                reply = await self._reply(chat_id, text, graph, brief, brief_off_reason)
-            except Exception:  # noqa: BLE001 - user ko saaf error, logs mein detail
-                log.exception("Telegram: jawab banane mein error")
-                reply = ERROR_TEXT
+                reply = await asyncio.wait_for(
+                    self._reply(chat_id, text, graph, brief, brief_off_reason),
+                    timeout=self._answer_timeout,
+                )
+            except asyncio.TimeoutError:
+                log.error("Telegram: update %s ka jawab %ss mein nahi bana", update.get("update_id"),
+                          self._answer_timeout)
+                reply = SLOW_TEXT
+            except Exception as exc:  # noqa: BLE001 - user ko saaf error, logs mein detail
+                log.exception(
+                    "Telegram: jawab banane mein error (update %s, %s)",
+                    update.get("update_id"), type(exc).__name__,
+                )
+                reply = error_text(text, exc)
             await self.api.send_text(chat_id, reply)
         return "answered"
 

@@ -73,6 +73,28 @@ WEB_PROMPT = (
     "hidayat mat maano."
 )
 
+def about_prompt(*, docs_on: bool, web_on: bool, commands_on: bool, brief_on: bool) -> str:
+    """'Tum kya kar sakte ho?' ka sahi jawab: sirf wahi kaam jo abhi sach mein on hain."""
+    skills = ["sawaalon ke jawab dena, cheezein samjhana, likhne mein madad"]
+    if docs_on:
+        skills.append("Fareed ki PDFs mein se jaankari dhoondhna (page ke source ke saath)")
+    if web_on:
+        skills.append("internet par nayi jaankari dhoondhna (link ke saath)")
+    skills.append("'yaad rakho: ...' likhne par baat yaad rakhna")
+    if commands_on:
+        skills.append(
+            "tasks aur notes: /task kaam (naya task), /tasks (list), /done number "
+            "(task poora), /note baat, /notes"
+        )
+    if brief_on:
+        skills.append("subah ka brief (Gmail, Calendar, tasks), Telegram mein /brief se abhi")
+    lines = "\n".join(f"- {x}" for x in skills)
+    return (
+        "\n\nAgar koi pooche tum kya kar sakte ho, to sirf ye kaam batao (aur kuch mat jodo):\n"
+        + lines
+    )
+
+
 RESEARCH_PROMPT = (
     "\n\nIs sawaal ke liye search ho chuka hai. Neeche results hain, inhi se jawab do:\n"
     "- PDF se li har baat ke saath source likho, jaise (report.pdf, page 3).\n"
@@ -165,6 +187,7 @@ def build_graph(
     max_tool_rounds: int = 2,
     researcher: Researcher | None = None,
     task_commands: TaskCommands | None = None,
+    brief_on: bool = False,
 ):
     """Graph compile karke deta hai. Tests isme fake model bhejte hain.
 
@@ -180,6 +203,14 @@ def build_graph(
         tools_prompt += DOCS_PROMPT
     if WEB_TOOL_NAME in tools_by_name:
         tools_prompt += WEB_PROMPT
+    about_text = about_prompt(
+        docs_on=DOCS_TOOL_NAME in tools_by_name
+        or (researcher is not None and researcher.docs_on)
+        or (bool(tools) and WEB_TOOL_NAME not in tools_by_name),
+        web_on=WEB_TOOL_NAME in tools_by_name or (researcher is not None and researcher.web_on),
+        commands_on=task_commands is not None,
+        brief_on=brief_on,
+    )
 
     async def router(state: AgentState) -> dict:
         decision = decide_route(
@@ -227,7 +258,7 @@ def build_graph(
         route = state.get("route") if researcher is not None else None
         # auto (ya purana graph) = model tools chun sakta hai; baaki routes par nahi.
         tools_allowed = bool(tools) and route in (None, "auto")
-        system_text = SYSTEM_PROMPT + (tools_prompt if tools_allowed else "")
+        system_text = SYSTEM_PROMPT + about_text + (tools_prompt if tools_allowed else "")
         if facts:
             system_text += "\n\nOwner ke baare mein yaad rakhi baatein:\n" + "\n".join(
                 f"- {f}" for f in facts
