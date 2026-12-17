@@ -187,6 +187,8 @@ class BriefOut(BaseModel):
 class BriefRunOut(BaseModel):
     brief: BriefOut
     cached: bool  # True = aaj ka purana brief, Gemini call nahi hua
+    # Scheduler wali call par: brief Telegram par gaya? None = bhejna tha hi nahi.
+    telegram_sent: bool | None = None
 
 
 class BriefToday(BaseModel):
@@ -195,3 +197,26 @@ class BriefToday(BaseModel):
     email_mode: str | None = None
     scheduler_ready: bool = False  # BRIEF_SCHEDULER_SA set hai?
     brief: BriefOut | None = None
+
+
+# --- Telegram bot ---
+
+
+class TelegramStatus(BaseModel):
+    enabled: bool  # TELEGRAM_BOT_TOKEN hai?
+    owner_set: bool = False  # TELEGRAM_OWNER_ID hai?
+    reason: str | None = None
+    webhook_url: str  # Telegram ko yahi URL diya jaata hai
+    webhook_ok: bool = False  # Telegram ke paas yahi URL juda hai?
+    bot_username: str | None = None
+    pending_updates: int | None = None
+    last_error: str | None = None  # Telegram ka pichhla webhook error, agar koi
+    send_brief: bool = False  # subah ka brief Telegram par jaayega?
+
+
+class TelegramConnectOut(BaseModel):
+    ok: bool
+    bot_username: str | None = None
+    webhook_url: str
+    test_message_sent: bool
+    note: str | None = None
