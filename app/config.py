@@ -89,7 +89,26 @@ class Settings(BaseSettings):
     def web_enabled(self) -> bool:
         return bool(self.tavily_api_key.get_secret_value().strip())
 
-    # --- Phase 3 (abhi use nahi hota) ---
+    # --- Phase 3: Google connect (Gmail + Calendar, sirf padhna) ---
+    # Ye GOOGLE_CLIENT_ID (Sign-In wala) se alag hai. Ye naye "Personal" OAuth
+    # project ke "Web application" client se aate hain.
+    # Client id + secret khaali = Google connect band, baaki sab pehle jaisa.
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: SecretStr = SecretStr("")  # SECRET hai
+    # Test page par "Google connect karo" ke baad ek baar dikhta hai. SECRET hai.
+    # Khaali = connect ka button chalega, par Gmail/Calendar abhi padh nahi sakte.
+    google_refresh_token: SecretStr = SecretStr("")
+    # Khaali = app khud banata hai: https://<cloud-run-url>/v1/google/callback
+    google_oauth_redirect_url: str = ""
+
+    @property
+    def google_oauth_configured(self) -> bool:
+        return bool(
+            self.google_oauth_client_id.strip()
+            and self.google_oauth_client_secret.get_secret_value().strip()
+        )
+
+    # --- Phase 3: morning brief (PR B mein use hoga) ---
     # Morning brief mein emails ka kitna hissa Gemini ko jaaye.
     # none = bilkul nahi, subject = sirf subject + sender,
     # snippet = subject + sender + pehli kuch lines.

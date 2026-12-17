@@ -13,7 +13,10 @@ Server start hote hi (lifespan):
    web search band; chat aur PDF chalte rahenge.
 6. Google Drive folder sync taiyaar karo (DRIVE_FOLDER_ID ho to). Yahan
    network call nahi hota; folder ki jaanch /v1/docs/drive/status par hoti hai.
-7. Graph compile karo (router + research ke saath), aur ek eval graph jo
+7. Phase 3: Google connect (Gmail + Calendar, sirf padhna) taiyaar karo.
+   GOOGLE_OAUTH_CLIENT_ID/SECRET na hon to sirf ye band; baaki sab chalta hai.
+   Yahan network call nahi hota.
+8. Graph compile karo (router + research ke saath), aur ek eval graph jo
    chat history save nahi karta (20 sawaalon ke test ke liye).
 
 Tests mein graph (aur docs) bahar se diya jaata hai, tab DB touch nahi hota.
@@ -28,7 +31,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 
-from app.api import routes_auth, routes_docs, routes_evals, routes_threads
+from app.api import routes_auth, routes_docs, routes_evals, routes_google, routes_threads
 from app.config import Settings, get_settings
 from app.llm.rate_limit import DailyCounter, InMemoryDailyCounter
 
@@ -42,6 +45,10 @@ DOCS_OFF_NO_CONFIG = (
 WEB_OFF_NO_CONFIG = "Web search band hai: Cloud Run mein TAVILY_API_KEY daalo."
 DRIVE_OFF_NO_CONFIG = (
     "Drive sync band hai: Cloud Run mein DRIVE_FOLDER_ID (Drive folder ka link) daalo."
+)
+GOOGLE_OFF_NO_CONFIG = (
+    "Google connect band hai: Cloud Run mein GOOGLE_OAUTH_CLIENT_ID aur "
+    "GOOGLE_OAUTH_CLIENT_SECRET daalo."
 )
 
 
@@ -85,6 +92,22 @@ def _setup_drive(settings: Settings, docs, http_client):
         max_files_per_run=settings.drive_sync_max_files,
     )
     return sync, None
+
+
+def _setup_google(settings: Settings, http_client):
+    """GoogleOAuth banao. (google ya None, band hone ki wajah)."""
+    from app.google.oauth import GoogleOAuth
+
+    if not settings.google_oauth_configured:
+        return None, GOOGLE_OFF_NO_CONFIG
+    google = GoogleOAuth(
+        http_client,
+        settings.google_oauth_client_id,
+        settings.google_oauth_client_secret.get_secret_value(),
+        settings.google_refresh_token.get_secret_value(),
+    )
+    log.info("Google connect ready (refresh token %s)", "hai" if google.connected else "abhi nahi")
+    return google, None
 
 
 async def _setup_docs(settings: Settings, pool, http_client, embed_counter: DailyCounter):
@@ -142,6 +165,7 @@ def create_app(
     eval_graph=None,
     web_enabled=False,
     drive_sync=None,
+    google=None,
 ) -> FastAPI:
     settings = settings or get_settings()
 
@@ -157,6 +181,8 @@ def create_app(
             app.state.web_enabled = web_enabled
             app.state.drive_sync = drive_sync
             app.state.drive_disabled_reason = None if drive_sync else DRIVE_OFF_NO_CONFIG
+            app.state.google = google
+            app.state.google_disabled_reason = None if google else GOOGLE_OFF_NO_CONFIG
             yield
             return
 
@@ -189,6 +215,9 @@ def create_app(
             )
             app.state.drive_sync, app.state.drive_disabled_reason = _setup_drive(
                 settings, app.state.docs, http_client
+            )
+            app.state.google, app.state.google_disabled_reason = _setup_google(
+                settings, http_client
             )
             web = None
             if settings.web_enabled:
@@ -237,11 +266,12 @@ def create_app(
             await http_client.aclose()
             await pool.close()
 
-    app = FastAPI(title="Fareed ka personal agent", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="Fareed ka personal agent", version="0.5.0", lifespan=lifespan)
     app.include_router(routes_threads.router)
     app.include_router(routes_auth.router)
     app.include_router(routes_docs.router)
     app.include_router(routes_evals.router)
+    app.include_router(routes_google.router)
 
     @app.get("/health")
     async def health() -> dict:

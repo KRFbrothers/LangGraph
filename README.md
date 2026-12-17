@@ -175,10 +175,33 @@ Note: Render Free 15 minute idle ke baad so jaata hai; pehli request par jaagne 
 - [ ] `yaad rakho: ...` ke baad naye chat mein bhi wo baat yaad hai
 - [ ] Galat API key par 401 aata hai
 
+## Phase 3, PR A: Google connect (Gmail + Calendar, sirf padhna)
+
+Morning brief ke liye app ko tumhare Gmail aur Calendar padhne ki permission chahiye.
+Sirf 2 permissions: `gmail.readonly` aur `calendar.readonly`. App mail bhej, delete ya calendar badal nahi sakta.
+
+Ek baar ka setup (sab tum khud karte ho):
+
+1. Usi Google account se login karo jiska Gmail padhna hai (OWNER_EMAIL wala).
+2. Google Cloud mein **naya project** banao (Cloud Run wala project mat chhuna).
+3. Is naye project mein APIs & Services > Library: **Gmail API** aur **Google Calendar API** Enable karo.
+4. Google Auth Platform > Branding/Audience: User type **Personal** chuno. Personal mein sirf banane wala
+   account login kar sakta hai, verification nahi chahiye, aur 7 din wala token expiry nahi lagta.
+   Ye faisla baad mein badla nahi ja sakta.
+5. Clients > Create client > **Web application**. "Authorized redirect URIs" mein wo URI daalo jo test page
+   ke Google section mein dikhta hai (jaise `https://<cloud-run-url>/v1/google/callback`).
+6. Client ID aur Client secret ko Cloud Run mein `GOOGLE_OAUTH_CLIENT_ID` aur `GOOGLE_OAUTH_CLIENT_SECRET`
+   mein daalo (jaise baaki keys daali thi). Deploy.
+7. Test page > "Google connect karo" > Google par dono box tick karke khud **Allow** dabao.
+8. Agle page par refresh token **sirf ek baar** dikhega. Use Cloud Run mein `GOOGLE_REFRESH_TOKEN` mein daalo. Deploy.
+9. Test page > "Google check karo" > "Sab theek" aana chahiye.
+
+Token kabhi revoke karna ho: Google account > Security > Third-party connections > is app ko hatao.
+
 ## Settings jo abhi decide nahi hui
 
 `MORNING_BRIEF_EMAIL_MODE` (Phase 3 ke liye): `none` (default), `subject` ya `snippet`.
-Abhi ye use nahi hoti; tumhara faisla aane par Phase 3 mein lagegi.
+Tumhara faisla: `subject`. Ye PR B (morning brief) mein use hogi; tab Cloud Run mein `subject` set karna.
 
 ## Agle phases
 

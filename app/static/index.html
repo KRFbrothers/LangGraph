@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Personal Agent (Phase 2)</title>
+<title>Personal Agent (Phase 3)</title>
 <style>
   body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 16px; }
   #log { border: 1px solid #ccc; border-radius: 8px; padding: 12px; height: 60vh; overflow-y: auto; }
@@ -24,7 +24,7 @@
 </style>
 </head>
 <body>
-<h2>Personal Agent (Phase 2 test page)</h2>
+<h2>Personal Agent (Phase 3 test page)</h2>
 <p>
   <input id="key" type="password" placeholder="OWNER_API_KEY yahan (sirf is browser mein save hogi)">
   <button id="saveKey">Save key</button>
@@ -53,6 +53,16 @@
   <ul id="docList"></ul>
   <p class="muted">Upload ke baad chat mein poochho, jaise: "meri report mein budget kitna likha hai?"</p>
   <p class="muted">Kahan dhoondhna hai, khud bhi bata sakte ho: <b>/pdf</b> sawaal, <b>/web</b> sawaal, <b>/dono</b> sawaal.</p>
+</section>
+<section id="google">
+  <strong>Google (Gmail + Calendar, sirf padhna)</strong>
+  <p class="muted">Morning brief ke liye. App sirf padhega: mail bhejna, delete ya calendar badalna nahi.</p>
+  <div id="googleNote" class="muted"></div>
+  <p>
+    <button id="googleConnect">Google connect karo</button>
+    <button id="googleCheck">Google check karo</button>
+  </p>
+  <div id="googleMsg" class="muted"></div>
 </section>
 <section id="evals">
   <strong>Test: 20 sawaal</strong>
@@ -247,6 +257,35 @@ document.getElementById('uploadBtn').onclick = async () => {
   loadDocs();
 };
 if (keyInput.value) { loadDocs(); loadDrive(); }
+
+// ---------- Phase 3: Google connect ----------
+const googleNote = document.getElementById('googleNote');
+const googleMsg = document.getElementById('googleMsg');
+async function loadGoogle() {
+  const r = await fetch('/v1/google/status', { headers: { 'X-API-Key': keyInput.value.trim() } });
+  if (!r.ok) { googleNote.textContent = ''; return; }
+  const s = await r.json();
+  const uri = `Google Cloud ke OAuth client mein "Authorized redirect URI": ${s.redirect_uri}`;
+  if (!s.enabled) { googleNote.textContent = (s.reason || 'Google connect band hai.') + ' ' + uri; return; }
+  googleNote.textContent = (s.connected
+    ? 'Refresh token Cloud Run mein hai. "Google check karo" se test karo.'
+    : 'Abhi connect nahi. "Google connect karo" dabao, Google par khud Allow dabao.') + ' ' + uri;
+}
+document.getElementById('googleConnect').onclick = async () => {
+  const r = await fetch('/v1/google/connect', { method: 'POST', headers: headers() });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) { googleMsg.textContent = 'Shuru nahi hua: ' + (body.detail || r.status); return; }
+  window.location.href = body.auth_url;  // Google ki permission wali screen
+};
+document.getElementById('googleCheck').onclick = async () => {
+  googleMsg.textContent = 'Check ho raha hai…';
+  const r = await fetch('/v1/google/check', { method: 'POST', headers: headers() });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) { googleMsg.textContent = 'Check fail: ' + (body.detail || r.status); return; }
+  googleMsg.textContent = body.ok ? `Sab theek: ${body.email} ka Gmail aur Calendar padh sakte hain.` : body.reason;
+};
+if (keyInput.value) loadGoogle();
+document.getElementById('saveKey').addEventListener('click', loadGoogle);
 
 // ---------- Phase 2: 20 sawaalon ka test ----------
 const evalList = document.getElementById('evalList');

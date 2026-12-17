@@ -149,3 +149,23 @@ class EvalRunResponse(BaseModel):
     docs_enabled: bool
     web_enabled: bool
     results: list[EvalResultOut]
+
+
+# --- Phase 3: Google connect (Gmail + Calendar, read-only) ---
+
+
+class GoogleStatus(BaseModel):
+    enabled: bool  # client id + secret Cloud Run mein hain?
+    connected: bool  # GOOGLE_REFRESH_TOKEN bhi hai?
+    reason: str | None = None
+    redirect_uri: str  # Google Cloud ke OAuth client mein yahi daalna hai
+
+
+class GoogleConnectStart(BaseModel):
+    auth_url: str
+
+
+class GoogleCheck(BaseModel):
+    ok: bool
+    email: str | None = None
+    reason: str | None = None
