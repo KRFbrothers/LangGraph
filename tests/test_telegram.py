@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -9,10 +10,13 @@ import httpx
 import pytest
 from pydantic import SecretStr
 from fastapi.testclient import TestClient
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from app.graph.main_graph import build_graph
+from app.graph.main_graph import about_prompt, build_graph
+from app.graph.state import Context
 from app.llm.rate_limit import InMemoryDailyCounter
 from app.main import _setup_telegram, create_app
 from app.tasks.commands import TaskCommands
@@ -250,6 +254,83 @@ def test_graph_error_gives_friendly_reply(client):
         r = post(c, bot, update("hi"))
         assert r.status_code == 200
     assert "Kuch galat ho gaya" in tg.sent_texts()[0]
+    # Kis message par aur kis type ka error, dono dikhte hain (logs dhoondhne mein madad).
+    assert '"hi" ka jawab nahi bana (error: RuntimeError)' in tg.sent_texts()[0]
+    assert "db down" not in tg.sent_texts()[0]  # andar ki detail user ko nahi
+
+
+def test_bare_task_gives_only_hint(client):
+    """Fareed ka live case: chat ke baad akela /task -> sirf hint, ek hi jawab."""
+    tasks = InMemoryTaskStore()
+    c, tg, bot = client(graph=chat_graph("Hi!", "Main madad karta hoon", tasks=tasks))
+    with c:
+        post(c, bot, update("Hi", uid=1))
+        post(c, bot, update("Tell me something about you", uid=2))
+        post(c, bot, update("/task", uid=3))
+        post(c, bot, update("/task", uid=3))  # Telegram ne dobara bheja
+    texts = tg.sent_texts()
+    assert len(texts) == 3
+    assert texts[2].startswith("Task ka kaam bhi likho")
+    assert not any("galat" in t for t in texts)
+
+
+def test_slow_answer_is_stopped_and_next_message_works(client):
+    class Slow:
+        def __init__(self):
+            self.calls = 0
+
+        async def ainvoke(self, *a, **k):
+            self.calls += 1
+            if self.calls == 1:
+                await asyncio.sleep(5)
+            return {"messages": [AIMessage(content="jaldi wala jawab")]}
+
+    c, tg, bot = client()
+    bot._answer_timeout = 0.2
+    with c:
+        c.app.state.graph = Slow()
+        post(c, bot, update("pehla", uid=1))
+        post(c, bot, update("doosra", uid=2))
+    texts = tg.sent_texts()
+    assert "bahut der" in texts[0]
+    assert texts[1] == "jaldi wala jawab"
+
+
+def test_about_prompt_lists_only_what_is_on():
+    full = about_prompt(docs_on=True, web_on=True, commands_on=True, brief_on=True)
+    for word in ("PDFs", "internet", "yaad rakho", "/task", "/tasks", "/done", "/notes", "/brief"):
+        assert word in full
+    bare = about_prompt(docs_on=False, web_on=False, commands_on=False, brief_on=False)
+    for word in ("PDFs", "internet", "/task", "/brief"):
+        assert word not in bare
+    assert "yaad rakho" in bare
+
+
+def test_kya_kar_sakte_ho_prompt_reaches_model():
+    seen = []
+
+    class Recording(GenericFakeChatModel):
+        async def _agenerate(self, messages, *a, **k):
+            seen.append(messages[0].content)
+            return await super()._agenerate(messages, *a, **k)
+
+    model = Recording(messages=iter([AIMessage(content="ok")]))
+    graph = build_graph(
+        model, InMemoryDailyCounter(limit=10), checkpointer=InMemorySaver(), store=InMemoryStore(),
+        task_commands=TaskCommands(InMemoryTaskStore()), brief_on=True,
+    )
+    asyncio.run(graph.ainvoke({"messages": [HumanMessage(content="Kya kya kar sakte ho")]},
+                              {"configurable": {"thread_id": "t"}}, context=Context()))
+    assert "/task" in seen[0] and "/brief" in seen[0]
+
+
+def test_db_pool_checks_connections(settings):
+    from psycopg_pool import AsyncConnectionPool
+
+    from app.db.pool import make_pool
+
+    pool = make_pool(settings)
+    assert pool._check is AsyncConnectionPool.check_connection
 
 
 def test_html_fallback_to_plain(client):
