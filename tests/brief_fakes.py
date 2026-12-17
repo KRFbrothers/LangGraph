@@ -42,11 +42,24 @@ DEFAULT_EVENTS = [
 ]
 
 
-class FakeWorkspace(FakeGoogle):
-    """FakeGoogle + Gmail messages + Calendar events."""
+def ms(dt: datetime) -> str:
+    """Gmail ka internalDate: epoch milliseconds, string mein."""
+    return str(int(dt.timestamp() * 1000))
 
-    def __init__(self, mails=None, events=None):
+
+def tmsg(frm, to, subject, when: datetime, labels=("SENT",)):
+    """Thread ke andar ka ek message (metadata format)."""
+    return {"labelIds": list(labels), "internalDate": ms(when), "payload": {"headers": [
+        {"name": "From", "value": frm}, {"name": "To", "value": to},
+        {"name": "Subject", "value": subject}]}}
+
+
+class FakeWorkspace(FakeGoogle):
+    """FakeGoogle + Gmail messages + Calendar events (+ bheje mails ke threads)."""
+
+    def __init__(self, mails=None, events=None, threads=None):
         super().__init__()
+        self.threads: dict[str, list[dict]] = dict(threads or {})  # thread id -> messages
         self.mails = list(DEFAULT_MAILS if mails is None else mails)
         self.events = list(DEFAULT_EVENTS if events is None else events)
         self.gmail_status = 200
@@ -57,12 +70,22 @@ class FakeWorkspace(FakeGoogle):
 
     def handler(self, req: httpx.Request) -> httpx.Response:
         url = str(req.url)
+        if url.startswith("https://gmail.googleapis.com/gmail/v1/users/me/threads/"):
+            self.requests.append(req)
+            if self.gmail_status != 200:
+                return httpx.Response(self.gmail_status, json=self.gmail_body or {"error": {"message": "x"}})
+            tid = req.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={"id": tid, "messages": self.threads[tid]})
         if url.startswith("https://gmail.googleapis.com/gmail/v1/users/me/messages"):
             self.requests.append(req)
             if self.gmail_status != 200:
                 return httpx.Response(self.gmail_status, json=self.gmail_body or {"error": {"message": "x"}})
             path = req.url.path
             if path.endswith("/messages"):
+                if "in:sent" in req.url.params.get("q", ""):
+                    # Har thread ka ek bheja message (asli Gmail mein ek thread ke kai ho sakte hain).
+                    return httpx.Response(200, json={"messages": [
+                        {"id": f"s-{t}", "threadId": t} for t in self.threads]})
                 return httpx.Response(200, json={"messages": [{"id": m["id"]} for m in self.mails]})
             msg_id = path.rsplit("/", 1)[-1]
             return httpx.Response(200, json=next(m for m in self.mails if m["id"] == msg_id))
@@ -90,7 +113,7 @@ class RecordingModel:
 
 
 def make_brief(ws: FakeWorkspace | None = None, *, mode="subject", model=None,
-               limit=10, store=None, now=NOW):
+               limit=10, store=None, now=NOW, tasks=None, followup_days=3):
     ws = ws or FakeWorkspace()
     google, http = ws.oauth("rt-owner")
     model = model or RecordingModel()
@@ -98,5 +121,6 @@ def make_brief(ws: FakeWorkspace | None = None, *, mode="subject", model=None,
     brief = MorningBrief(
         GmailReader(http, google), CalendarReader(http, google), model, counter,
         store or InMemoryBriefStore(), IST, email_mode=mode, now=lambda: now,
+        tasks=tasks, followup_days=followup_days,
     )
     return brief, ws, model, counter

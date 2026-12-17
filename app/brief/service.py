@@ -9,6 +9,10 @@ Flow (ek din mein):
    Limit poori ya Gemini error = bina Gemini wali seedhi list. Aisa brief
    agli request par dobara Gemini se banne ki koshish karta hai.
 4. DB mein save, din ke hisaab se.
+
+Phase 3 (PR C): saath mein khule tasks (DB) aur follow-ups (tumhare bheje
+mails jinka jawab nahi aaya) bhi padhte hain. Inme se koi fail ho to brief
+phir bhi banta hai, bas us section mein wajah likhi hoti hai.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from app.brief.store import BriefRecord, BriefStore
 from app.google.calendar import CalendarError, CalendarReader
 from app.google.gmail import GmailError, GmailReader
 from app.llm.rate_limit import DailyCounter, DailyLimitReached
+from app.tasks.store import TaskStore
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +50,9 @@ class MorningBrief:
         email_mode: str = "none",
         max_mails: int = 20,
         now=None,
+        tasks: TaskStore | None = None,
+        followup_days: int = 3,
+        max_followups: int = 8,
     ):
         self._gmail = gmail
         self._calendar = calendar
@@ -55,6 +63,9 @@ class MorningBrief:
         self.email_mode = email_mode
         self._max_mails = max_mails
         self._now = now  # tests ke liye
+        self._tasks = tasks
+        self.followup_days = followup_days
+        self._max_followups = max_followups
         # Ek waqt mein ek hi brief bane (Scheduler + button ek saath aayein to bhi).
         self._lock = asyncio.Lock()
 
@@ -88,12 +99,26 @@ class MorningBrief:
             return rec, False
 
     async def _read(self, day) -> BriefInputs:
-        inp = BriefInputs(day=day, email_mode=self.email_mode)
-        mails_res, events_res = await asyncio.gather(
+        inp = BriefInputs(day=day, email_mode=self.email_mode, followup_days=self.followup_days)
+        mails_res, events_res, tasks_res, follow_res = await asyncio.gather(
             self._gmail.recent_unread(self.email_mode, self._max_mails),
             self._calendar.events(day, 2, self.tz),
+            self._open_tasks(),
+            self._followups(),
             return_exceptions=True,
         )
+        if isinstance(tasks_res, BaseException):
+            log.error("Brief: tasks padhne mein error", exc_info=tasks_res)
+            inp.tasks_error = "database error (Cloud Run logs dekho)."
+        else:
+            inp.tasks = tasks_res
+        if isinstance(follow_res, GmailError):
+            inp.followup_error = str(follow_res)
+        elif isinstance(follow_res, BaseException):
+            log.error("Brief: follow-ups padhne mein error", exc_info=follow_res)
+            inp.followup_error = "anjaan error (Cloud Run logs dekho)."
+        else:
+            inp.followups = follow_res
         if isinstance(mails_res, GmailError):
             inp.gmail_error = str(mails_res)
         elif isinstance(mails_res, BaseException):
@@ -118,6 +143,18 @@ class MorningBrief:
                 reason += f" Gmail: {inp.gmail_error}"
             raise BriefError(f"Brief nahi bana. Calendar: {reason}")
         return inp
+
+    async def _open_tasks(self):
+        if self._tasks is None:
+            return []
+        return await self._tasks.open_tasks(limit=50)
+
+    async def _followups(self):
+        # Mails band (none) = bheje mail bhi nahi padhte.
+        if self.email_mode == "none" or self.followup_days <= 0:
+            return []
+        now = self._now() if self._now else None
+        return await self._gmail.awaiting_reply(self.followup_days, self._max_followups, now=now)
 
     async def _write(self, inp: BriefInputs) -> tuple[str, bool]:
         try:

@@ -123,6 +123,10 @@ class Settings(BaseSettings):
     # Khaali = app khud banata hai: https://<cloud-run-url>/v1/jobs/morning-brief
     # (Scheduler mein OIDC "audience" khaali chhodo to wo yahi URL bhejta hai.)
     brief_job_audience: str = ""
+    # Phase 3 (PR C): tumhara bheja mail itne din se bina jawab = brief mein follow-up.
+    # 0 = follow-up band. MORNING_BRIEF_EMAIL_MODE=none ho to bhi band.
+    morning_brief_followup_days: int = 3
+    morning_brief_max_followups: int = 8
 
 
 @lru_cache
