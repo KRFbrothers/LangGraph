@@ -11,7 +11,7 @@ Ek single-user personal AI agent. Free tier par chalta hai:
 - Sirf owner (tum) use kar sakte ho: `X-API-Key` header, ya Google login se mila token.
 - Roz ki LLM calls ki apni limit (default 200), taaki free quota cross na ho.
 
-Abhi NAHI hai (baad ke phases): Telegram bot, Gmail/Calendar morning brief, tasks DB, GitHub Actions jobs.
+Abhi NAHI hai (baad ke phases): Telegram bot, tasks/follow-ups DB.
 Dua AI alag app hai; ye repo usse nahi chhoota.
 
 ## Phase 2: PDF upload aur search
@@ -198,15 +198,64 @@ Ek baar ka setup (sab tum khud karte ho):
 
 Token kabhi revoke karna ho: Google account > Security > Third-party connections > is app ko hatao.
 
-## Settings jo abhi decide nahi hui
+## Phase 3, PR B: Morning brief
 
-`MORNING_BRIEF_EMAIL_MODE` (Phase 3 ke liye): `none` (default), `subject` ya `snippet`.
-Tumhara faisla: `subject`. Ye PR B (morning brief) mein use hogi; tab Cloud Run mein `subject` set karna.
+Roz subah 7:00 baje (IST) app tumhara Gmail aur Calendar padhkar ek chhota brief banata hai:
+
+- **Aaj ka calendar**: aaj ki meetings, aur do meetings takraayein to clash
+- **Zaroori mails**: pichhle 24 ghante ke unread inbox mails (promotions/social chhodkar)
+- **Jawab baaki**: jin mails ka jawab dena lagta hai
+- **Kal ka preview**: kal ki pehli meeting
+
+Brief test page ke "Aaj ka brief" section mein dikhta hai. "Abhi banao" button se kabhi bhi bana sakte ho.
+
+Kya Gemini ko jaata hai (`MORNING_BRIEF_EMAIL_MODE`):
+
+| Value | Gemini ko kya jaata hai |
+|-------|-------------------------|
+| `none` (default) | Mails bilkul nahi, sirf calendar |
+| `subject` (tumhara faisla) | Har mail ka subject aur bhejne wale ka naam (naam na ho to email address) |
+| `snippet` | Upar wala + mail ki pehli 160 characters |
+
+Mail ka pura text kabhi nahi padha jaata, aur sirf bana hua brief save hota hai (table `langgraph.morning_briefs`).
+
+Kharcha aur bachav:
+- Din mein sirf **ek** Gemini call. Scheduler dobara bheje ya button dobara dabao, to save kiya hua brief wapas milta hai.
+- Gemini ki roz ki limit poori ho ya Gemini error de, to bina Gemini ke seedhi list banti hai. Agli baar button dabane par Gemini dobara try hota hai.
+- Gmail fail ho to sirf calendar se brief banta hai, aur ulta bhi. Dono fail hon tabhi error.
+- Mails mein likhi koi "hidayat" Gemini nahi maanta: use sirf data bataya jaata hai, aur brief ke paas koi tool nahi.
+
+### Ek baar ka setup (Cloud Scheduler, sab tum khud karte ho)
+
+Cloud Run wale project mein hi karna hai (Google connect wala naya project nahi).
+
+1. **Service account banao.** IAM & Admin > Service Accounts > Create service account.
+   Naam: `brief-scheduler`. Koi role mat do (Continue, Done). Uska email copy karo,
+   jaise `brief-scheduler@<project-id>.iam.gserviceaccount.com`.
+2. **Cloud Run variables.** Cloud Run > service > Edit & deploy new revision > Variables:
+   - `MORNING_BRIEF_EMAIL_MODE` = `subject`
+   - `BRIEF_SCHEDULER_SA` = upar wala email
+
+   Deploy.
+3. **Test page check.** "Aaj ka brief" > "Abhi banao". Brief dikhna chahiye.
+4. **Scheduler job banao.** Cloud Scheduler > Create job (API enable karne ko kahe to Enable):
+   - Name: `morning-brief`, Region: `asia-northeast1` (Tokyo)
+   - Frequency: `0 7 * * *`, Timezone: India Standard Time (Asia/Kolkata)
+   - Target type: HTTP, URL: `https://<cloud-run-url>/v1/jobs/morning-brief`, HTTP method: POST
+   - Auth header: **Add OIDC token**, Service account: `brief-scheduler`, Audience: khaali chhodo
+   - Retry (optional): Max retry attempts 2
+5. Job list mein `morning-brief` ke aage **Force run** dabao. Result "Success" aana chahiye.
+   Same din dobara chalane par naya Gemini call nahi hota.
+
+Agar Cloud Run ke liye apna domain lagao, to Scheduler wala URL hi `BRIEF_JOB_AUDIENCE` mein daalo.
+
+Kaun job chala sakta hai: tum (API key ya login), ya sirf `BRIEF_SCHEDULER_SA` wala Scheduler.
+Scheduler "force" (dobara banao) nahi kar sakta.
 
 ## Agle phases
 
 - Phase 2 (ye PR): PDF upload + search. Baaki: web search, router, 20-sawaal wali eval list
-- Phase 3: Gmail + Calendar morning brief, notes/tasks/follow-ups, GitHub Actions jobs
+- Phase 3: Gmail + Calendar morning brief (Cloud Scheduler se roz 7 baje), notes/tasks/follow-ups
 - Phase 4: Telegram bot (Approve/Reject buttons)
 - Phase 5: Google Drive folder sync, Dua AI ke liye clean API
 

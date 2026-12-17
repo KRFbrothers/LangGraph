@@ -169,3 +169,29 @@ class GoogleCheck(BaseModel):
     ok: bool
     email: str | None = None
     reason: str | None = None
+
+
+# --- Phase 3: morning brief ---
+
+
+class BriefOut(BaseModel):
+    day: str  # YYYY-MM-DD (India ke time se)
+    text: str
+    created_at: str
+    mail_count: int
+    event_count: int
+    email_mode: str
+    used_llm: bool  # False = Gemini ke bina seedhi list
+
+
+class BriefRunOut(BaseModel):
+    brief: BriefOut
+    cached: bool  # True = aaj ka purana brief, Gemini call nahi hua
+
+
+class BriefToday(BaseModel):
+    enabled: bool
+    reason: str | None = None
+    email_mode: str | None = None
+    scheduler_ready: bool = False  # BRIEF_SCHEDULER_SA set hai?
+    brief: BriefOut | None = None
