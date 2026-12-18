@@ -65,3 +65,18 @@ async def test_empty_query_costs_nothing():
         assert await ts.search("   ") == []
     assert calls == []
     assert "kuch nahi mila" in web_hits_as_text([])
+
+
+async def test_default_timeout_is_short_and_configurable(settings):
+    seen = {}
+
+    def handler(request: httpx.Request):
+        seen["timeout"] = request.extensions.get("timeout")
+        return httpx.Response(200, json={"results": []})
+
+    async with client(handler) as http:
+        await TavilySearch("k", http, InMemoryDailyCounter(limit=5)).search("x")
+        assert seen["timeout"]["read"] == 10
+        await TavilySearch("k", http, InMemoryDailyCounter(limit=5), timeout_seconds=7).search("y")
+        assert seen["timeout"]["read"] == 7
+    assert settings.web_search_timeout_seconds == 10

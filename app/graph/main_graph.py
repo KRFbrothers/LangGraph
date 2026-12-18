@@ -25,6 +25,8 @@ aur research nodes nahi bante (Phase 2 PDF wala purana graph).
 
 from __future__ import annotations
 
+import logging
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -47,6 +49,8 @@ from app.graph.state import AgentState, Context
 from app.graph.tools import DOCS_TOOL_NAME, WEB_TOOL_NAME
 from app.llm.rate_limit import DailyCounter, DailyLimitReached
 from app.tasks.commands import TaskCommands, command_of
+
+log = logging.getLogger(__name__)
 
 MEMORY_PREFIXES = ("yaad rakho:", "remember:")
 MAX_FACTS = 50
@@ -230,7 +234,12 @@ def build_graph(
 
     async def research(state: AgentState) -> dict:
         query = state.get("research_query") or _last_human_text(state)
+        started = time.monotonic()
         text, sources = await researcher.run(state["route"], query)
+        log.info(
+            "research (%s) %.1fs mein, %d sources, %d akshar",
+            state["route"], time.monotonic() - started, len(sources), len(text),
+        )
         return {"research_text": text, "sources": sources}
 
     async def load_context(state: AgentState, runtime: Runtime[Context]) -> dict:
@@ -279,7 +288,19 @@ def build_graph(
                 "inhi se jawab do, source ke saath):\n" + tool_text
             )
         llm = tools_model if use_tools else model
-        reply = await llm.ainvoke([SystemMessage(content=system_text), *history])
+        started = time.monotonic()
+        try:
+            reply = await llm.ainvoke([SystemMessage(content=system_text), *history])
+        except Exception as exc:
+            log.warning(
+                "Gemini call %.1fs baad fail (%s), prompt %d akshar",
+                time.monotonic() - started, type(exc).__name__, len(system_text),
+            )
+            raise
+        log.info(
+            "Gemini call %.1fs mein (route %s, tools %s, prompt %d akshar)",
+            time.monotonic() - started, route, use_tools, len(system_text),
+        )
         return {"messages": [reply]}
 
     async def run_tools(state: AgentState) -> dict:

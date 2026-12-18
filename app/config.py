@@ -79,6 +79,9 @@ class Settings(BaseSettings):
     # tavily.com par free account > API key (tvly-...). Ye SECRET hai.
     tavily_api_key: SecretStr = SecretStr("")
     web_search_max_results: int = 5
+    # Tavily ka jawab itne second mein na aaye to chhod do. Telegram ka poora
+    # jawab 90 second mein banna chahiye, aur uske baad Gemini ko bhi time chahiye.
+    web_search_timeout_seconds: float = 10
     # Free plan: 1000 credits/mahina, basic search = 1 credit. 30/din x 31 = 930.
     # Ginti DB (daily_usage table) mein hai, restart par bhi bachi rehti hai.
     # Tavily ki apni limit phir bhi asli rok hai. Free plan par card nahi,
