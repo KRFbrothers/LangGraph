@@ -346,6 +346,7 @@ def create_app(
                     http_client,
                     counters["web"],
                     max_results=settings.web_search_max_results,
+                    timeout_seconds=settings.web_search_timeout_seconds,
                 )
                 log.info("Web search ready (Tavily)")
             else:

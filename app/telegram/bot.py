@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import deque
 
 from langchain_core.messages import HumanMessage
@@ -42,6 +43,10 @@ HELP_TEXT = (
 )
 ERROR_TEXT = "Kuch galat ho gaya. Thodi der baad try karo."
 SLOW_TEXT = "Jawab mein bahut der lag gayi, isliye rok diya. Thodi der baad dobara bhejo."
+SLOW_WITH_SOURCES_TEXT = (
+    "Jawab likhne mein bahut der lag gayi, isliye rok diya. "
+    "Par search mein ye mila, inhe khol kar dekh sakte ho:"
+)
 ANSWER_TIMEOUT = 90.0  # seconds; isse zyada laga to rok do (agla message atka na rahe)
 ONLY_TEXT = "Abhi main sirf text message samajhta hoon."
 LOCAL_COMMANDS = ("/start", "/help", "/brief", "/id")
@@ -54,6 +59,12 @@ def error_text(text: str, exc: BaseException) -> str:
         short = short[:40] + "..."
     return f"\"{short}\" ka jawab nahi bana (error: {type(exc).__name__}). {ERROR_TEXT}"
 SEEN_LIMIT = 200
+
+
+def slow_reply(sources) -> str:
+    """Time khatam. Search ke links mil chuke hon to wahi bhejo, warna saada 'der lagi'."""
+    extra = sources_text(dedupe_sources(sources))
+    return f"{SLOW_WITH_SOURCES_TEXT}\n\n{extra}" if extra else SLOW_TEXT
 
 
 def owner_id_of(raw: str) -> int | None:
@@ -146,15 +157,21 @@ class TelegramBot:
 
         text = normalize_command(text)
         async with self._lock:
+            # Graph ke har step ka haal yahan aata hai. Time khatam ho jaaye to
+            # isse pata chalta hai kahan atka, aur search ke links mile hon to wo bhejte hain.
+            progress: dict = {"steps": [], "sources": None, "started": time.monotonic()}
             try:
                 reply = await asyncio.wait_for(
-                    self._reply(chat_id, text, graph, brief, brief_off_reason),
+                    self._reply(chat_id, text, graph, brief, brief_off_reason, progress),
                     timeout=self._answer_timeout,
                 )
             except asyncio.TimeoutError:
-                log.error("Telegram: update %s ka jawab %ss mein nahi bana", update.get("update_id"),
-                          self._answer_timeout)
-                reply = SLOW_TEXT
+                log.error(
+                    "Telegram: update %s ka jawab %ss mein nahi bana. Poore hue steps: %s",
+                    update.get("update_id"), self._answer_timeout,
+                    ", ".join(progress["steps"]) or "koi nahi",
+                )
+                reply = slow_reply(progress.get("sources"))
             except Exception as exc:  # noqa: BLE001 - user ko saaf error, logs mein detail
                 log.exception(
                     "Telegram: jawab banane mein error (update %s, %s)",
@@ -164,7 +181,9 @@ class TelegramBot:
             await self.api.send_text(chat_id, reply)
         return "answered"
 
-    async def _reply(self, chat_id: int, text: str, graph, brief, brief_off_reason) -> str:
+    async def _reply(
+        self, chat_id: int, text: str, graph, brief, brief_off_reason, progress: dict | None = None
+    ) -> str:
         cmd = text.split(None, 1)[0]
         if cmd in ("/start", "/help"):
             return HELP_TEXT
@@ -177,18 +196,38 @@ class TelegramBot:
             return rec.text
         if graph is None:
             return "Agent abhi ready nahi. Thodi der baad try karo."
-        return await self._with_typing(chat_id, self._ask_graph(graph, chat_id, text))
+        return await self._with_typing(chat_id, self._ask_graph(graph, chat_id, text, progress))
 
-    async def _ask_graph(self, graph, chat_id: int, text: str) -> str:
+    async def _ask_graph(self, graph, chat_id: int, text: str, progress: dict | None = None) -> str:
+        """Graph chalao, step by step (stream), taaki har step ka time log ho.
+
+        progress mein har poora step aur is sawaal ke search sources jaate hain.
+        Pichhle sawaal ke sources (jo checkpoint mein pade hain) yahan nahi aate,
+        kyunki sirf isi run ke nodes ke updates padhte hain.
+        """
+        progress = progress if progress is not None else {}
+        progress.setdefault("steps", [])
+        started = progress.setdefault("started", time.monotonic())
         config = {
             "configurable": {"thread_id": f"telegram-{chat_id}"},
             "recursion_limit": self.recursion_limit,
         }
-        values = await graph.ainvoke(
+        values: dict = {}
+        async for mode, chunk in graph.astream(
             {"messages": [HumanMessage(content=text)], "client": "telegram"},
             config,
             context=Context(),
-        )
+            stream_mode=["updates", "values"],
+        ):
+            if mode == "values":
+                values = chunk or {}
+                continue
+            for node, update in (chunk or {}).items():
+                elapsed = time.monotonic() - started
+                progress["steps"].append(f"{node} {elapsed:.1f}s")
+                log.info("Telegram: step %s poora (%.1fs)", node, elapsed)
+                if isinstance(update, dict) and "sources" in update:
+                    progress["sources"] = update["sources"]
         msgs = (values or {}).get("messages", [])
         answer = _text(msgs[-1].content) if msgs and msgs[-1].type == "ai" else ""
         answer = answer.strip() or "(khaali jawab)"

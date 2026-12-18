@@ -15,6 +15,7 @@ API: POST https://api.tavily.com/search, header "Authorization: Bearer tvly-..."
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -60,7 +61,7 @@ class TavilySearch:
         counter: DailyCounter,
         *,
         max_results: int = 5,
-        timeout_seconds: float = 20,
+        timeout_seconds: float = 10,
     ) -> None:
         self._key = api_key
         self._http = http_client
@@ -76,6 +77,7 @@ class TavilySearch:
             await self._counter.take()
         except DailyLimitReached as exc:
             raise WebSearchError("Aaj ki web search limit poori ho gayi. Kal try karo.") from exc
+        started = time.monotonic()
         try:
             resp = await self._http.post(
                 TAVILY_URL,
@@ -90,8 +92,11 @@ class TavilySearch:
                 timeout=self._timeout,
             )
         except httpx.HTTPError as exc:
-            log.warning("tavily request failed: %s", type(exc).__name__)
+            log.warning(
+                "tavily request failed: %s (%.1fs)", type(exc).__name__, time.monotonic() - started
+            )
             raise WebSearchError("Web search se connect nahi ho paya. Thodi der baad try karo.") from exc
+        log.info("tavily status %s (%.1fs)", resp.status_code, time.monotonic() - started)
         if resp.status_code != 200:
             log.warning("tavily status %s", resp.status_code)
             raise WebSearchError(

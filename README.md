@@ -40,6 +40,8 @@ Setup (ek baar):
   har "basic" search = 1 credit (Tavily ke pricing aur docs pages, 12 Dec 2026 ko dekha).
   Card nahi hai, to limit khatam hone par Tavily sirf error deta hai, bill nahi.
   App apni taraf se bhi roz max 30 web search karta hai (`DAILY_WEB_SEARCH_LIMIT`).
+  Tavily 10 second mein jawab na de to search chhod diya jaata hai (`WEB_SEARCH_TIMEOUT_SECONDS`).
+  Telegram par jawab 90 second mein na bane, par search ke links mil gaye hon, to bot wahi links bhejta hai.
 - **Router**: har sawaal par pehle rules chalte hain (koi Gemini call nahi):
   - `/pdf sawaal`, `/web sawaal`, `/dono sawaal` likho to wahi jagah.
   - "pdf", "document", "meri report" jaise shabd -> PDF. "latest", "news", "internet",

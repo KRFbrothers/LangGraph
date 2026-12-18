@@ -245,8 +245,9 @@ def test_non_text_message(client):
 
 def test_graph_error_gives_friendly_reply(client):
     class Broken:
-        async def ainvoke(self, *a, **k):
+        async def astream(self, *a, **k):
             raise RuntimeError("db down")
+            yield  # async generator banane ke liye
 
     c, tg, bot = client()
     with c:
@@ -279,11 +280,11 @@ def test_slow_answer_is_stopped_and_next_message_works(client):
         def __init__(self):
             self.calls = 0
 
-        async def ainvoke(self, *a, **k):
+        async def astream(self, *a, **k):
             self.calls += 1
             if self.calls == 1:
                 await asyncio.sleep(5)
-            return {"messages": [AIMessage(content="jaldi wala jawab")]}
+            yield "values", {"messages": [AIMessage(content="jaldi wala jawab")]}
 
     c, tg, bot = client()
     bot._answer_timeout = 0.2
@@ -294,6 +295,85 @@ def test_slow_answer_is_stopped_and_next_message_works(client):
     texts = tg.sent_texts()
     assert "bahut der" in texts[0]
     assert texts[1] == "jaldi wala jawab"
+
+
+def test_slow_gemini_after_search_sends_links(client, caplog):
+    """Fareed ka live case: /web par search ho gaya, par Gemini late -> links bhejo."""
+    from app.graph.research import Researcher
+    from tests.fakes import FakeWeb
+
+    class SlowModel(GenericFakeChatModel):
+        async def _agenerate(self, *a, **k):
+            await asyncio.sleep(5)
+            return await super()._agenerate(*a, **k)
+
+    graph = build_graph(
+        SlowModel(messages=iter([AIMessage(content="late")])), InMemoryDailyCounter(limit=10),
+        checkpointer=InMemorySaver(), store=InMemoryStore(), researcher=Researcher(None, FakeWeb()),
+    )
+    c, tg, bot = client(graph=graph)
+    bot._answer_timeout = 0.5
+    caplog.set_level(logging.INFO)
+    with c:
+        post(c, bot, update("/web aaj India mein kya khabar hai", uid=1))
+    text = tg.sent_texts()[0]
+    assert "search mein ye mila" in text
+    assert "https://example.com/news" in text
+    # Logs batate hain kaunse steps poore hue (Gemini wala chat step nahi).
+    assert "research" in caplog.text and "Poore hue steps" in caplog.text
+
+
+def test_slow_without_search_gives_plain_slow_text(client):
+    class SlowModel(GenericFakeChatModel):
+        async def _agenerate(self, *a, **k):
+            await asyncio.sleep(5)
+            return await super()._agenerate(*a, **k)
+
+    graph = build_graph(
+        SlowModel(messages=iter([AIMessage(content="late")])), InMemoryDailyCounter(limit=10),
+        checkpointer=InMemorySaver(), store=InMemoryStore(),
+    )
+    c, tg, bot = client(graph=graph)
+    bot._answer_timeout = 0.5
+    with c:
+        post(c, bot, update("kuch bhi", uid=1))
+    assert "bahut der" in tg.sent_texts()[0]
+    assert "Sources" not in tg.sent_texts()[0]
+
+
+def test_old_sources_not_sent_on_timeout(client):
+    """Pichhle sawaal ke links checkpoint mein hain; naye sawaal ke timeout par wo nahi jaane chahiye."""
+    from app.telegram.bot import SLOW_TEXT
+
+    class Graph:
+        async def astream(self, *a, **k):
+            # values mein purane sources hain, par is run ke kisi node ne sources nahi diye.
+            yield "values", {"messages": [], "sources": [{"kind": "web", "url": "https://old.example"}]}
+            yield "updates", {"load_context": {"user_context": {}}}
+            await asyncio.sleep(5)
+
+    c, tg, bot = client()
+    bot._answer_timeout = 0.3
+    with c:
+        c.app.state.graph = Graph()
+        post(c, bot, update("naya sawaal", uid=1))
+    assert tg.sent_texts()[0] == SLOW_TEXT
+
+
+def test_web_answer_still_has_sources(client):
+    from app.graph.research import Researcher
+    from tests.fakes import FakeWeb
+
+    graph = build_graph(
+        fake_model("Aaj ki khabar (source: https://example.com/news)"), InMemoryDailyCounter(limit=10),
+        checkpointer=InMemorySaver(), store=InMemoryStore(), researcher=Researcher(None, FakeWeb()),
+    )
+    c, tg, bot = client(graph=graph)
+    with c:
+        post(c, bot, update("aaj India mein kya khabar hai", uid=1))
+    text = tg.sent_texts()[0]
+    assert text.startswith("Aaj ki khabar")
+    assert "Sources:" in text and "https://example.com/news" in text
 
 
 def test_about_prompt_lists_only_what_is_on():
