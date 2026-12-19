@@ -440,6 +440,19 @@ def test_hi_after_failed_question_is_answered_alone(client):
     assert humans == ["Hi"]
 
 
+def test_help_lists_search_commands():
+    from app.graph.router import COMMANDS
+    from app.telegram.api import BOT_COMMANDS
+
+    for cmd in ("/web", "/pdf", "/dono"):
+        assert cmd in HELP_TEXT
+        assert cmd in COMMANDS  # menu wala command router bhi samajhta hai
+        assert cmd[1:] in {c for c, _ in BOT_COMMANDS}
+    # Telegram: command chhote akshar/underscore, description 3-256 akshar
+    for c, d in BOT_COMMANDS:
+        assert c.islower() and 3 <= len(d) <= 256
+
+
 def test_about_prompt_lists_only_what_is_on():
     full = about_prompt(docs_on=True, web_on=True, commands_on=True, brief_on=True)
     for word in ("PDFs", "internet", "yaad rakho", "/task", "/tasks", "/done", "/notes", "/brief"):
@@ -528,7 +541,7 @@ def test_connect_sets_webhook_and_commands(client):
     assert hook["url"] == f"{BASE}/v1/telegram/webhook"
     assert hook["secret_token"] == bot.secret and hook["allowed_updates"] == ["message"]
     cmds = [x["command"] for x in dict(tg.calls)["setMyCommands"]["commands"]]
-    assert {"task", "tasks", "done", "note", "notes", "brief"} <= set(cmds)
+    assert {"web", "pdf", "dono", "task", "tasks", "done", "note", "notes", "brief"} <= set(cmds)
     assert tg.sent()[-1]["chat_id"] == OWNER
     with c:
         s = c.get("/v1/telegram/status", headers=KEY).json()

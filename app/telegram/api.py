@@ -23,6 +23,9 @@ API_BASE = "https://api.telegram.org"
 
 # Telegram mein "/" dabane par jo menu dikhta hai.
 BOT_COMMANDS = [
+    ("web", "Internet par search: /web sawaal"),
+    ("pdf", "Meri PDFs mein search: /pdf sawaal"),
+    ("dono", "PDF aur web dono: /dono sawaal"),
     ("task", "Naya task: /task kaam"),
     ("tasks", "Khule tasks ki list"),
     ("done", "Task poora: /done number"),

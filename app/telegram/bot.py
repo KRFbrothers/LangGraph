@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 
 HELP_TEXT = (
     "Main tumhara personal agent hoon. Seedha sawaal likho, ya ye commands:\n"
+    "/web sawaal (internet search), /pdf sawaal (tumhari PDFs), /dono sawaal (dono),\n"
     "/task kaam (naya task), /tasks (list), /done number (task poora),\n"
     "/note baat (note save), /notes (pichhle notes),\n"
     "/brief (aaj ka morning brief), /id (tumhara Telegram ID).\n"
