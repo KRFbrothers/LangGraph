@@ -222,11 +222,13 @@ class FakeWeb:
     def __init__(self, fail: bool = False):
         self.fail = fail
         self.queries: list[str] = []
+        self.news_flags: list[bool] = []
 
-    async def search(self, query: str):
+    async def search(self, query: str, *, news: bool = False):
         from app.web.search import WebHit, WebSearchError
 
         self.queries.append(query)
+        self.news_flags.append(news)
         if self.fail:
             raise WebSearchError("Tavily ki is mahine ki free limit poori ho gayi.")
         return [WebHit(title="Example news", url="https://example.com/news", text=f"web par: {query}", score=0.8)]

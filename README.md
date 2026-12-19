@@ -41,6 +41,8 @@ Setup (ek baar):
   Card nahi hai, to limit khatam hone par Tavily sirf error deta hai, bill nahi.
   App apni taraf se bhi roz max 30 web search karta hai (`DAILY_WEB_SEARCH_LIMIT`).
   Tavily 10 second mein jawab na de to search chhod diya jaata hai (`WEB_SEARCH_TIMEOUT_SECONDS`).
+  Khabar wale sawaal (news, khabar, samachar, headlines) par Tavily ka news topic aur sirf aaj ki
+  khabar (`time_range` day) aati hai. Kuch na mile to pichhla hafta (1 aur credit).
   Telegram par jawab 90 second mein na bane, par search ke links mil gaye hon, to bot wahi links bhejta hai.
 - **Router**: har sawaal par pehle rules chalte hain (koi Gemini call nahi):
   - `/pdf sawaal`, `/web sawaal`, `/dono sawaal` likho to wahi jagah.
