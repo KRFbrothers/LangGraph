@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.8-flash"
     gemini_fallback_model: str = "gemini-3.5-flash-lite"
     llm_timeout_seconds: float = 60
+    # Fallback model ho to main model ko sirf itne second. 20 Dec: gemini-3.8-flash
+    # busy hone par 59s atka, fallback ne 0.5s mein jawab diya. Isliye jaldi chhodo.
+    llm_primary_timeout_seconds: float = 20
     daily_llm_call_limit: int = 200  # apna andaza; AI Studio mein asli limit dekho
 
     # --- Owner-only auth ---
