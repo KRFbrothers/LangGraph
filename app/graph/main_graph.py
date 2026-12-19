@@ -44,7 +44,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from app.graph.research import Researcher
-from app.graph.router import SEARCH_ROUTES, decide_route
+from app.graph.router import EMPTY_COMMAND_REASON, SEARCH_ROUTES, decide_route
 from app.graph.state import AgentState, Context
 from app.graph.tools import DOCS_TOOL_NAME, WEB_TOOL_NAME
 from app.llm.rate_limit import DailyCounter, DailyLimitReached
@@ -111,6 +111,10 @@ RESEARCH_PROMPT = (
 )
 
 
+def empty_command_hint(cmd: str) -> str:
+    return f"{cmd} ke baad sawaal bhi likho, jaise: {cmd} aaj India ki khabar"
+
+
 def _facts_namespace(owner_id: str) -> tuple[str, ...]:
     return ("owner", owner_id, "facts")
 
@@ -150,11 +154,19 @@ def build_history(
     )
     if last_human is None:
         return [], ""
-    earlier = [
+    kept = [
         m
         for m in messages[:last_human]
         if isinstance(m, HumanMessage)
         or (isinstance(m, AIMessage) and not m.tool_calls and _has_text(m))
+    ]
+    # Jis purane sawaal ka jawab kabhi bana hi nahi (timeout ya error), use mat bhejo.
+    # Warna "Hi" bhejne par model pichhle atke sawaal ka jawab dene lagta hai.
+    earlier = [
+        m
+        for i, m in enumerate(kept)
+        if not isinstance(m, HumanMessage)
+        or (i + 1 < len(kept) and isinstance(kept[i + 1], AIMessage))
     ]
     current = list(messages[last_human:])
     tool_text = ""
@@ -252,6 +264,10 @@ def build_graph(
         return {"user_context": {"facts": facts}}
 
     async def chat(state: AgentState, runtime: Runtime[Context]) -> dict:
+        if researcher is not None and state.get("route_reason") == EMPTY_COMMAND_REASON:
+            # "/web" akela: Gemini ki call bekaar hai, seedha batao kaise likhna hai.
+            cmd = (_last_human_text(state).split() or ["/web"])[0].lower()
+            return {"messages": [AIMessage(content=empty_command_hint(cmd))]}
         try:
             await counter.take()
         except DailyLimitReached:
@@ -293,8 +309,9 @@ def build_graph(
             reply = await llm.ainvoke([SystemMessage(content=system_text), *history])
         except Exception as exc:
             log.warning(
-                "Gemini call %.1fs baad fail (%s), prompt %d akshar",
-                time.monotonic() - started, type(exc).__name__, len(system_text),
+                "Gemini call %.1fs baad fail (%s, code %s), prompt %d akshar",
+                time.monotonic() - started, type(exc).__name__,
+                getattr(exc, "code", None) or getattr(exc, "status_code", None), len(system_text),
             )
             raise
         log.info(

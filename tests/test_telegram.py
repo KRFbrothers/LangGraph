@@ -376,6 +376,70 @@ def test_web_answer_still_has_sources(client):
     assert "Sources:" in text and "https://example.com/news" in text
 
 
+def test_gemini_error_after_search_sends_links(client):
+    """Fareed ka live case (19 Dec): /web par search hua, phir Gemini ne GoogleAPIError diya."""
+    from app.graph.research import Researcher
+    from tests.fakes import FakeWeb
+
+    class BrokenModel(GenericFakeChatModel):
+        async def _agenerate(self, *a, **k):
+            raise RuntimeError("503 UNAVAILABLE")
+
+    graph = build_graph(
+        BrokenModel(messages=iter([])), InMemoryDailyCounter(limit=10),
+        checkpointer=InMemorySaver(), store=InMemoryStore(), researcher=Researcher(None, FakeWeb()),
+    )
+    c, tg, bot = client(graph=graph)
+    with c:
+        post(c, bot, update("/web india ki khabar", uid=1))
+    text = tg.sent_texts()[0]
+    assert "Gemini abhi jawab nahi likh paaya (error: RuntimeError)" in text
+    assert "https://example.com/news" in text
+    assert "503" not in text  # andar ki detail sirf logs mein
+
+
+def test_bare_web_command_gives_hint_without_gemini(client):
+    from app.graph.research import Researcher
+    from tests.fakes import FakeWeb
+
+    counter = InMemoryDailyCounter(limit=10)
+    web = FakeWeb()
+    graph = build_graph(
+        fake_model("ye nahi aana chahiye"), counter, checkpointer=InMemorySaver(),
+        store=InMemoryStore(), researcher=Researcher(None, web),
+    )
+    c, tg, bot = client(graph=graph)
+    with c:
+        post(c, bot, update("/web", uid=1))
+    assert tg.sent_texts()[0] == "/web ke baad sawaal bhi likho, jaise: /web aaj India ki khabar"
+    assert counter.used == 0 and web.queries == []
+
+
+def test_hi_after_failed_question_is_answered_alone(client):
+    """Atka hua sawaal (timeout/error) agle 'Hi' ke saath Gemini ko nahi jaata."""
+    from tests.fakes import ScriptedChatModel
+
+    calls = {"n": 0}
+
+    class FirstFails(ScriptedChatModel):
+        async def _agenerate(self, messages, *a, **k):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("boom")
+            return await super()._agenerate(messages, *a, **k)
+
+    model = FirstFails(replies=[AIMessage(content="Hi! Haan batao")], seen=[])
+    graph = build_graph(model, InMemoryDailyCounter(limit=10), checkpointer=InMemorySaver(),
+                        store=InMemoryStore())
+    c, tg, bot = client(graph=graph)
+    with c:
+        post(c, bot, update("aaj ki khabar", uid=1))
+        post(c, bot, update("Hi", uid=2))
+    assert tg.sent_texts()[1] == "Hi! Haan batao"
+    humans = [m.content for m in model.seen[-1] if isinstance(m, HumanMessage)]
+    assert humans == ["Hi"]
+
+
 def test_about_prompt_lists_only_what_is_on():
     full = about_prompt(docs_on=True, web_on=True, commands_on=True, brief_on=True)
     for word in ("PDFs", "internet", "yaad rakho", "/task", "/tasks", "/done", "/notes", "/brief"):
