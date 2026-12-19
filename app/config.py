@@ -21,10 +21,10 @@ class Settings(BaseSettings):
 
     # --- Gemini (sirf free tier) ---
     gemini_api_key: SecretStr
-    # gemini-2.5-* Dec 2026 mein band (404). gemini-4-hydrogen owner ki key par test hua.
-    # Fallback abhi wahi model hai; koi doosra verified model mile to env se badlo.
-    gemini_model: str = "gemini-4-hydrogen"
-    gemini_fallback_model: str = "gemini-4-hydrogen"
+    # 20 Dec 2026: gemini-4-hydrogen baar baar 503 deta tha (Google ki stable list mein nahi).
+    # Ab stable models (ai.google.dev/gemini-api/docs/models). Env se badal sakte ho.
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_fallback_model: str = "gemini-3.5-flash-lite"
     llm_timeout_seconds: float = 60
     daily_llm_call_limit: int = 200  # apna andaza; AI Studio mein asli limit dekho
 
