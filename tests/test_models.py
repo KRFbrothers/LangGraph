@@ -37,3 +37,20 @@ def test_different_model_names_get_fallback(settings):
     assert plain.fallbacks[0].model.endswith("gemini-4-hydrogen-lite")
     with_tools = build_chat_model(s, [dummy_search])
     assert isinstance(with_tools, RunnableWithFallbacks) and len(with_tools.fallbacks) == 1
+
+
+def test_primary_skips_retry_when_fallback_exists(settings):
+    """503 par main model dobara nahi, seedha fallback (jawab jaldi)."""
+    s = with_models(settings, "gemini-3.8-flash", "gemini-3.5-flash-lite")
+    chain = build_chat_model(s)
+    assert chain.runnable.max_retries == 1  # sirf ek koshish
+    assert chain.fallbacks[0].max_retries == 2
+
+
+def test_single_model_keeps_retry(settings):
+    s = with_models(settings, "gemini-3.8-flash", "gemini-3.8-flash")
+    assert build_chat_model(s).max_retries == 2
+
+
+def test_default_models_are_different(settings):
+    assert has_real_fallback(settings) is True
