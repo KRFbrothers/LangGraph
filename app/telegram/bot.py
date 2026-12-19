@@ -61,6 +61,20 @@ def error_text(text: str, exc: BaseException) -> str:
 SEEN_LIMIT = 200
 
 
+ERROR_WITH_SOURCES_TEXT = (
+    "Gemini abhi jawab nahi likh paaya (error: {name}). "
+    "Par search mein ye mila, inhe khol kar dekh sakte ho:"
+)
+
+
+def error_reply(text: str, exc: BaseException, sources) -> str:
+    """Error aaya. Search ke links mil chuke hon to wahi bhejo, warna saaf error."""
+    extra = sources_text(dedupe_sources(sources))
+    if extra:
+        return f"{ERROR_WITH_SOURCES_TEXT.format(name=type(exc).__name__)}\n\n{extra}"
+    return error_text(text, exc)
+
+
 def slow_reply(sources) -> str:
     """Time khatam. Search ke links mil chuke hon to wahi bhejo, warna saada 'der lagi'."""
     extra = sources_text(dedupe_sources(sources))
@@ -177,7 +191,7 @@ class TelegramBot:
                     "Telegram: jawab banane mein error (update %s, %s)",
                     update.get("update_id"), type(exc).__name__,
                 )
-                reply = error_text(text, exc)
+                reply = error_reply(text, exc, progress.get("sources"))
             await self.api.send_text(chat_id, reply)
         return "answered"
 

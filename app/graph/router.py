@@ -70,6 +70,7 @@ GREETINGS = {
     "good night", "bye",
 }
 MEMORY_PREFIXES = ("yaad rakho:", "remember:")
+EMPTY_COMMAND_REASON = "command ke baad sawaal nahi"
 
 
 def _any(patterns: list[str], text: str) -> bool:
@@ -99,7 +100,7 @@ def decide_route(text: str, *, docs_on: bool = True, web_on: bool = True) -> Rou
         route, reason = COMMANDS[first], f"command {first}"
         query = raw.split(None, 1)[1].strip() if " " in raw else ""
         if not query and route in SEARCH_ROUTES:
-            return RouteDecision("chat", "", "command ke baad sawaal nahi")
+            return RouteDecision("chat", "", EMPTY_COMMAND_REASON)
     else:
         pdf_hit = _any(PDF_PATTERNS, lower)
         web_hit = _any(WEB_PATTERNS, lower)

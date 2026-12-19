@@ -93,6 +93,18 @@ def test_build_history_drops_old_tool_steps_and_starts_with_human():
     assert isinstance(short[0], HumanMessage) and short[0].content == "doosra"
 
 
+def test_build_history_drops_unanswered_old_questions():
+    msgs = [
+        HumanMessage("a"),
+        AIMessage(content="a ka jawab"),
+        HumanMessage("atka 1"),
+        HumanMessage("atka 2"),
+        HumanMessage("Hi"),
+    ]
+    hist, _ = build_history(msgs, 20)
+    assert [m.content for m in hist] == ["a", "a ka jawab", "Hi"]
+
+
 def test_stream_api_with_pdf_tool(settings):
     import json
 
