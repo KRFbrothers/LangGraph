@@ -80,3 +80,76 @@ async def test_default_timeout_is_short_and_configurable(settings):
         await TavilySearch("k", http, InMemoryDailyCounter(limit=5), timeout_seconds=7).search("y")
         assert seen["timeout"]["read"] == 7
     assert settings.web_search_timeout_seconds == 10
+
+
+# ---------- khabar wale sawaal: news topic + haal ka time ----------
+from app.web.search import DEFAULT_NEWS_QUERY, is_news_query, news_search_query  # noqa: E402
+
+
+@pytest.mark.parametrize("q,news", [
+    ("aaj india ki khabar", True),
+    ("aaj India mein kya khabar hai", True),
+    ("latest tech news", True),
+    ("cricket headlines", True),
+    ("latest langgraph version", False),
+    ("aaj mausam kaisa hai", False),
+    ("newspaper ka naam", False),  # poora shabd hi
+])
+def test_is_news_query(q, news):
+    assert is_news_query(q) is news
+
+
+def test_news_query_drops_filler_words():
+    assert news_search_query("aaj india ki khabar") == "india"
+    assert news_search_query("Cricket ki latest news batao") == "cricket"
+    assert news_search_query("aaj ki khabar") == DEFAULT_NEWS_QUERY
+
+
+async def test_news_search_uses_news_topic_and_today():
+    bodies = []
+
+    def handler(request: httpx.Request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"results": [
+            {"title": "Aaj ki badi khabar", "url": "https://news.example/a", "content": "x",
+             "score": 0.9, "published_date": "Fri, 19 Dec 2026 08:00:00 GMT"},
+        ]})
+
+    async with client(handler) as http:
+        counter = InMemoryDailyCounter(limit=5)
+        hits = await TavilySearch("k", http, counter).search("aaj india ki khabar", news=True)
+    assert len(bodies) == 1 and counter.used == 1
+    assert bodies[0]["topic"] == "news" and bodies[0]["time_range"] == "day"
+    assert bodies[0]["query"] == "india" and bodies[0]["search_depth"] == "basic"
+    assert hits[0].published.startswith("Fri, 19 Dec 2026")
+    assert "chhapa: Fri, 19 Dec 2026" in web_hits_as_text(hits)
+
+
+async def test_news_search_falls_back_to_week_once():
+    bodies = []
+
+    def handler(request: httpx.Request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if body["time_range"] == "day":
+            return httpx.Response(200, json={"results": []})
+        return httpx.Response(200, json={"results": [{"url": "https://news.example/w", "content": "y"}]})
+
+    async with client(handler) as http:
+        counter = InMemoryDailyCounter(limit=5)
+        hits = await TavilySearch("k", http, counter).search("cricket news", news=True)
+    assert [b["time_range"] for b in bodies] == ["day", "week"] and counter.used == 2
+    assert [h.url for h in hits] == ["https://news.example/w"]
+
+
+async def test_normal_search_stays_general():
+    bodies = []
+
+    def handler(request: httpx.Request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"results": []})
+
+    async with client(handler) as http:
+        await TavilySearch("k", http, InMemoryDailyCounter(limit=5)).search("langgraph version")
+    assert bodies[0]["topic"] == "general" and "time_range" not in bodies[0]
+    assert len(bodies) == 1  # khaali par dobara search nahi

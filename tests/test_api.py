@@ -153,7 +153,7 @@ def test_sources_event_deduped_and_before_done(settings):
     from tests.fakes import FakeWeb
 
     class DupWeb(FakeWeb):
-        async def search(self, query):
+        async def search(self, query, *, news=False):
             hit = WebHit(title="Example news", url="https://example.com/news", text="t", score=0.8)
             other = WebHit(title="Other", url="https://example.com/other", text="t", score=0.5)
             return [hit, hit, other]

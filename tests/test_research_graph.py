@@ -103,3 +103,10 @@ async def test_auto_route_lets_model_pick_web_tool_and_keeps_sources():
     assert out["route"] == "auto" and web.queries == ["langgraph"] and counter.used == 2
     assert "search_web" in system_of(model.seen[0]) and "search_my_pdfs" in system_of(model.seen[0])
     assert out["sources"][0]["url"] == "https://example.com/news"
+
+
+async def test_news_question_asks_web_for_news():
+    graph, _, _, web = await make([AIMessage(content="a"), AIMessage(content="b")], docs=False)
+    await graph.ainvoke({"messages": [HumanMessage("/web aaj india ki khabar")]}, CFG, context=Context())
+    await graph.ainvoke({"messages": [HumanMessage("/web langgraph version")]}, CFG, context=Context())
+    assert web.news_flags == [True, False]

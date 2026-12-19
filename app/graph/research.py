@@ -16,7 +16,7 @@ import logging
 from typing import Any
 
 from app.rag.embed import EmbedError
-from app.web.search import WebSearcher, WebSearchError, web_hits_as_text
+from app.web.search import WebSearcher, WebSearchError, is_news_query, web_hits_as_text
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ class Researcher:
         if self.web is None:
             return f"Web search nahi hua: {self.web_off_reason}", []
         try:
-            hits = await self.web.search(query)
+            hits = await self.web.search(query, news=is_news_query(query))
         except WebSearchError as exc:
             return f"Web search nahi hua: {exc}", []
         except Exception:  # noqa: BLE001
