@@ -54,3 +54,18 @@ def test_single_model_keeps_retry(settings):
 
 def test_default_models_are_different(settings):
     assert has_real_fallback(settings) is True
+
+
+def test_primary_gets_short_timeout_when_fallback_exists(settings):
+    """20 Dec live: main model 59s atka, fallback 0.5s. Main ko 20s ke baad chhodo."""
+    s = with_models(settings, "gemini-3.8-flash", "gemini-3.5-flash-lite")
+    chain = build_chat_model(s)
+    assert chain.runnable.timeout == 20
+    assert chain.fallbacks[0].timeout == 60
+    s2 = s.model_copy(update={"llm_primary_timeout_seconds": 90})
+    assert build_chat_model(s2).runnable.timeout == 60  # kabhi poore timeout se zyada nahi
+
+
+def test_single_model_keeps_full_timeout(settings):
+    s = with_models(settings, "gemini-3.8-flash", "")
+    assert build_chat_model(s).timeout == 60

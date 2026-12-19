@@ -22,12 +22,18 @@ NO_RETRY = 1
 WITH_RETRY = 2  # pehli koshish + 1 dobara
 
 
-def _gemini(settings: Settings, model: str, *, max_retries: int = WITH_RETRY) -> BaseChatModel:
+def _gemini(
+    settings: Settings,
+    model: str,
+    *,
+    max_retries: int = WITH_RETRY,
+    timeout: float | None = None,
+) -> BaseChatModel:
     return ChatGoogleGenerativeAI(
         model=model,
         api_key=settings.gemini_api_key.get_secret_value(),
         max_retries=max_retries,
-        timeout=settings.llm_timeout_seconds,
+        timeout=timeout if timeout is not None else settings.llm_timeout_seconds,
     )
 
 
@@ -45,7 +51,13 @@ def build_chat_model(settings: Settings, tools: list[BaseTool] | None = None) ->
         return primary.bind_tools(tools) if tools else primary
     # Fallback ho to main model ko dobara mat try karo: 503 ("model busy") par
     # seedha doosre model par jao. Dobara try karne se jawab 1-2 minute late hota tha.
-    primary = _gemini(settings, settings.gemini_model, max_retries=NO_RETRY)
+    # Aur zyada der atke to bhi chhodo (busy model kabhi 60s tak jawab nahi deta).
+    primary = _gemini(
+        settings,
+        settings.gemini_model,
+        max_retries=NO_RETRY,
+        timeout=min(settings.llm_primary_timeout_seconds, settings.llm_timeout_seconds),
+    )
     fallback = _gemini(settings, settings.gemini_fallback_model.strip())
     if tools:
         return primary.bind_tools(tools).with_fallbacks([fallback.bind_tools(tools)])
