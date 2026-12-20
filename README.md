@@ -144,6 +144,9 @@ cp .env.example .env             # phir .env mein asli values bharo
 uvicorn app.main:create_app --factory --reload
 ```
 
+GitHub par har PR aur main ke push par tests apne aap chalte hain
+(`.github/workflows/tests.yml`). PR par hara tick = sab tests pass. Lal cross = kuch toota, merge mat karo.
+
 Browser mein `http://localhost:8000` kholo, OWNER_API_KEY daalo, chat karo.
 API docs: `http://localhost:8000/docs`.
 
