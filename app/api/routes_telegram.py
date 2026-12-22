@@ -1,6 +1,7 @@
 """Telegram bot ke endpoints.
 
-POST /v1/telegram/webhook -> Telegram yahan har naya message bhejta hai.
+POST /v1/telegram/webhook -> Telegram yahan har naya message (aur Approve/Reject
+                             button ka click, callback_query) bhejta hai.
                              Sirf sahi secret header ke saath (dekho app/telegram/api.py).
 GET  /v1/telegram/status  -> test page: bot on hai? webhook juda hai? (owner)
 POST /v1/telegram/connect -> test page ka "Telegram jodo" button (owner):
@@ -67,6 +68,8 @@ async def webhook(
             graph=getattr(request.app.state, "graph", None),
             brief=getattr(request.app.state, "brief", None),
             brief_off_reason=getattr(request.app.state, "brief_disabled_reason", None),
+            # Phase 5C: Approve/Reject buttons. None = write band, bot pehle jaisa.
+            approvals=getattr(request.app.state, "approvals", None),
         )
     except TelegramError as exc:
         # Jawab bhej nahi paaye. 200 hi lautao, warna Telegram wahi message baar baar bhejega.

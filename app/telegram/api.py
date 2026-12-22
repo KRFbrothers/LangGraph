@@ -94,7 +94,8 @@ class TelegramAPI:
             {
                 "url": url,
                 "secret_token": secret,
-                "allowed_updates": ["message"],
+                # callback_query = Approve/Reject button ka click (Phase 5C).
+                "allowed_updates": ["message", "callback_query"],
                 # Ek waqt mein ek hi update (Cloud Run par 1 instance, Gemini quota bachta hai).
                 "max_connections": 1,
                 "drop_pending_updates": True,
@@ -113,28 +114,78 @@ class TelegramAPI:
         except TelegramError:
             pass  # "typing..." na dikhe to koi baat nahi
 
+    async def _send_chunk(self, chat_id: int, chunk: str, extra: dict | None = None) -> object:
+        """Ek tukda bhejo. HTML na chale (400) to wahi tukda saada text."""
+        extra = extra or {}
+        try:
+            return await self.call(
+                "sendMessage",
+                {
+                    "chat_id": chat_id,
+                    "text": to_html(chunk),
+                    "parse_mode": "HTML",
+                    "link_preview_options": {"is_disabled": True},
+                    **extra,
+                },
+            )
+        except TelegramError as exc:
+            if exc.status != 400:
+                raise
+            log.warning("Telegram HTML nahi samjha, saada text bhej rahe: %s", exc)
+            return await self.call(
+                "sendMessage",
+                {
+                    "chat_id": chat_id,
+                    "text": chunk,
+                    "link_preview_options": {"is_disabled": True},
+                    **extra,
+                },
+            )
+
     async def send_text(self, chat_id: int, text: str) -> None:
         """Lamba text tukdon mein bhejo. HTML na chale to wahi tukda saada text."""
         for chunk in split_text(text) or ["(khaali jawab)"]:
-            try:
-                await self.call(
-                    "sendMessage",
-                    {
-                        "chat_id": chat_id,
-                        "text": to_html(chunk),
-                        "parse_mode": "HTML",
-                        "link_preview_options": {"is_disabled": True},
-                    },
-                )
-            except TelegramError as exc:
-                if exc.status != 400:
-                    raise
-                log.warning("Telegram HTML nahi samjha, saada text bhej rahe: %s", exc)
-                await self.call(
-                    "sendMessage",
-                    {
-                        "chat_id": chat_id,
-                        "text": chunk,
-                        "link_preview_options": {"is_disabled": True},
-                    },
-                )
+            await self._send_chunk(chat_id, chunk)
+
+    async def send_with_buttons(
+        self, chat_id: int, text: str, buttons: list[tuple[str, str]]
+    ) -> int | None:
+        """Text bhejo, aakhri tukde ke neeche ek line mein buttons (label, callback_data).
+
+        Lautata hai aakhri message ka id (isi ke buttons baad mein hatate hain).
+        """
+        chunks = split_text(text) or ["(khaali jawab)"]
+        for chunk in chunks[:-1]:
+            await self._send_chunk(chat_id, chunk)
+        markup = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons]]}
+        result = await self._send_chunk(chat_id, chunks[-1], {"reply_markup": markup})
+        message_id = result.get("message_id") if isinstance(result, dict) else None
+        return message_id if isinstance(message_id, int) else None
+
+    async def answer_callback(self, callback_id: str, text: str = "") -> None:
+        """Button dabne ka jawab (chhota toast). Ye na bhejo to button par spinner ghoomta rehta hai."""
+        payload: dict = {"callback_query_id": callback_id}
+        if text:
+            payload["text"] = text[:200]  # Telegram ki seema 200 akshar
+        await self.call("answerCallbackQuery", payload)
+
+    async def remove_buttons(self, chat_id: int, message_id: int) -> None:
+        """Message ke neeche ke buttons hatao (text waisa hi rehta hai)."""
+        await self.call(
+            "editMessageReplyMarkup",
+            {"chat_id": chat_id, "message_id": message_id,
+             "reply_markup": {"inline_keyboard": []}},
+        )
+
+    async def edit_text(self, chat_id: int, message_id: int, text: str) -> None:
+        """Purane message ka text badlo (buttons ke bina). HTML na chale to saada text."""
+        base = {"chat_id": chat_id, "message_id": message_id,
+                "reply_markup": {"inline_keyboard": []},
+                "link_preview_options": {"is_disabled": True}}
+        try:
+            await self.call("editMessageText",
+                            {**base, "text": to_html(text), "parse_mode": "HTML"})
+        except TelegramError as exc:
+            if exc.status != 400:
+                raise
+            await self.call("editMessageText", {**base, "text": text})

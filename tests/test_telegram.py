@@ -539,7 +539,7 @@ def test_connect_sets_webhook_and_commands(client):
     assert body["bot_username"] == "fareed_agent_bot" and body["test_message_sent"] is True
     hook = dict(tg.calls)["setWebhook"]
     assert hook["url"] == f"{BASE}/v1/telegram/webhook"
-    assert hook["secret_token"] == bot.secret and hook["allowed_updates"] == ["message"]
+    assert hook["secret_token"] == bot.secret and hook["allowed_updates"] == ["message", "callback_query"]
     cmds = [x["command"] for x in dict(tg.calls)["setMyCommands"]["commands"]]
     assert {"web", "pdf", "dono", "task", "tasks", "done", "note", "notes", "brief"} <= set(cmds)
     assert tg.sent()[-1]["chat_id"] == OWNER

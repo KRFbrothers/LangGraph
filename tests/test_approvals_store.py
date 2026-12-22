@@ -115,3 +115,14 @@ async def test_bad_kind_or_status_refused():
     await create(store)
     with pytest.raises(ValueError):
         await store.claim("a" * 20, "t1", "done", "web")
+
+
+async def test_set_telegram_keeps_status_and_close_returns_message_id():
+    store = InMemoryApprovalStore()
+    await store.create(action_id="t" * 20, thread_id="telegram-7", client="telegram",
+                       kind="gmail_draft", payload={"a": 1}, ttl_minutes=15)
+    row = await store.set_telegram("t" * 20, 7, 501)
+    assert (row.tg_chat_id, row.tg_message_id, row.status) == (7, 501, "pending")
+    assert await store.set_telegram("u" * 20, 7, 502) is None
+    closed = await store.close_pending("telegram-7")
+    assert [(r.tg_chat_id, r.tg_message_id) for r in closed] == [(7, 501)]
