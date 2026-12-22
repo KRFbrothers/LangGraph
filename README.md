@@ -362,6 +362,17 @@ Kaise kaam karta hai: Telegram har message Cloud Run ke `/v1/telegram/webhook` p
 Ek secret header check hota hai jo token se banta hai, to koi aur is URL par fake message nahi bhej sakta.
 "Status dekho" button batata hai webhook theek hai ya nahi, aur Telegram ka aakhri error.
 
+## Phase 6A: alag Web aur Android UI ke liye
+
+- `GET /v1/threads?limit=30` (owner login chahiye): chats ki list, naya pehle.
+  Har item: `thread_id`, `title` (pehle message se, max 60 akshar), `client`, `created_at`, `updated_at`.
+  List ek chhoti `threads` table se aati hai (app khud banata hai). Har `runs/stream` par
+  `updated_at` badhta hai; title pehle message wala hi rehta hai.
+- CORS: Cloud Run mein `CORS_ALLOWED_ORIGINS` = Web UI ke origins, comma se alag
+  (jaise `http://localhost:3000,https://my-app.vercel.app`). Khaali = CORS band.
+  `*` kabhi allow nahi hota, cookies band (auth `Authorization: Bearer` ya `X-API-Key` header se).
+  Android app ko CORS ki zaroorat nahi (wo browser nahi hai).
+
 ## Agle phases
 
 - Phase 2 (ye PR): PDF upload + search. Baaki: web search, router, 20-sawaal wali eval list

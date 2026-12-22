@@ -1,5 +1,6 @@
 """API ke request aur response ka shape (Pydantic models)."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -30,6 +31,20 @@ class ChatMessage(BaseModel):
 class ThreadMessages(BaseModel):
     thread_id: str
     messages: list[ChatMessage]
+
+
+class ThreadSummary(BaseModel):
+    """Phase 6A: sidebar ki ek line. Title pehle message se banta hai."""
+
+    thread_id: str
+    title: str
+    client: str  # pehla message kahan se aaya: web, android, telegram, api, job
+    created_at: datetime
+    updated_at: datetime
+
+
+class ThreadList(BaseModel):
+    threads: list[ThreadSummary]  # naya (updated_at) pehle
 
 
 class GoogleLoginRequest(BaseModel):

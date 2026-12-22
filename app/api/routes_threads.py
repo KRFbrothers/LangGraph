@@ -1,6 +1,7 @@
 """Chat ke endpoints.
 
 POST /v1/threads                       -> naya thread (conversation) id
+GET  /v1/threads?limit=30              -> Phase 6A: threads ki list (naya pehle), sidebar ke liye
 GET  /v1/threads/{id}/messages         -> purane messages
 POST /v1/threads/{id}/runs/stream      -> message bhejo, jawab SSE mein aata hai
 POST /v1/threads/{id}/runs/resume      -> Phase 5B: /mail ya /event ka Approve/Reject, jawab SSE mein
@@ -17,22 +18,31 @@ import json
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
-from app.api.deps import get_app_settings, get_approvals, get_graph, require_owner
+from app.api.deps import (
+    get_app_settings,
+    get_approvals,
+    get_graph,
+    get_thread_store,
+    require_owner,
+)
 from app.api.schemas import (
     ChatMessage,
     ResumeRequest,
     RunRequest,
     ThreadCreated,
+    ThreadList,
     ThreadMessages,
+    ThreadSummary,
 )
 from app.api.sse import sse_event
 from app.approvals.service import DecideError, open_approval
 from app.config import Settings
 from app.graph.state import Context
+from app.threads.store import make_title
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/threads", tags=["threads"])
@@ -79,6 +89,36 @@ async def create_thread(_: str = Depends(require_owner)) -> ThreadCreated:
     return ThreadCreated(thread_id=str(uuid.uuid4()))
 
 
+@router.get("", response_model=ThreadList)
+async def list_threads(
+    limit: int = Query(default=30, ge=1, le=100),
+    _: str = Depends(require_owner),
+    thread_store=Depends(get_thread_store),
+) -> ThreadList:
+    """Phase 6A: Web/Android sidebar. Sirf chhoti `threads` table padhta hai, checkpoints nahi."""
+    if thread_store is None:
+        return ThreadList(threads=[])
+    try:
+        rows = await thread_store.list_recent(limit)
+    except Exception as exc:  # noqa: BLE001 - user ko saaf error, logs mein detail
+        log.exception("thread list fail")
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Thread list abhi nahi mil payi. Thodi der baad try karo."
+        ) from exc
+    return ThreadList(
+        threads=[
+            ThreadSummary(
+                thread_id=r.thread_id,
+                title=r.title,
+                client=r.client,
+                created_at=r.created_at,
+                updated_at=r.updated_at,
+            )
+            for r in rows
+        ]
+    )
+
+
 @router.get("/{thread_id}/messages", response_model=ThreadMessages)
 async def get_messages(
     thread_id: str, _: str = Depends(require_owner), graph=Depends(get_graph)
@@ -104,6 +144,7 @@ async def run_stream(
     graph=Depends(get_graph),
     settings: Settings = Depends(get_app_settings),
     approvals=Depends(get_approvals),
+    thread_store=Depends(get_thread_store),
 ) -> StreamingResponse:
     # recursion_limit: graph loop mein phase to itne steps par ruk jaaye.
     config = {
@@ -115,6 +156,15 @@ async def run_stream(
     async def events():
         sent_any = False
         try:
+            if thread_store is not None:
+                # Phase 6A: sidebar list. Naya thread = title pehle message se;
+                # purana = sirf updated_at. DB error par chat nahi rukni chahiye.
+                try:
+                    await thread_store.touch(
+                        thread_id, title=make_title(body.message), client=body.client
+                    )
+                except Exception:  # noqa: BLE001 - list ki wajah se chat band nahi karna
+                    log.warning("thread list touch fail (thread %s)", thread_id, exc_info=True)
             if approvals is not None:
                 # Naya message aaya: is chat ka koi khula /mail ya /event approval ab stale.
                 # Usse pehle band karo, taaki purana Approve button kuch na kar sake.
