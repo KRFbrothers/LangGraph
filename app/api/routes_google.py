@@ -1,4 +1,7 @@
-"""Google connect (Phase 3, PR A): owner ka Gmail + Calendar, sirf padhne ke liye.
+"""Google connect (Phase 3, PR A): owner ka Gmail + Calendar.
+
+GOOGLE_WRITE_ENABLED=false (default) = sirf padhne ki 2 permissions (aaj jaisa).
+true (Phase 5) = 4 permissions: upar ki 2 + Gmail draft + Calendar event.
 
 GET  /v1/google/status   -> connect hai ya nahi, aur Google Cloud mein daalne wala redirect URI
 POST /v1/google/connect  -> Google ki permission wali screen ka link (test page wahan bhejta hai)
@@ -21,7 +24,14 @@ from fastapi.responses import HTMLResponse
 from app.api.deps import get_app_settings, require_owner
 from app.api.schemas import GoogleCheck, GoogleConnectStart, GoogleStatus
 from app.config import Settings
-from app.google.oauth import GoogleAuthError, GoogleOAuth, check_state, make_state, missing_scopes
+from app.google.oauth import (
+    READ_SCOPES,
+    GoogleAuthError,
+    GoogleOAuth,
+    check_state,
+    make_state,
+    missing_scopes,
+)
 
 router = APIRouter(prefix="/v1/google", tags=["google"])
 log = logging.getLogger(__name__)
@@ -126,9 +136,15 @@ async def google_callback(
     except GoogleAuthError as exc:
         return _fail(str(exc))
 
-    missing = missing_scopes(grant.scopes)
+    missing = missing_scopes(grant.scopes, google.required_scopes)
     if missing:
         await google.revoke(grant.refresh_token or grant.access_token)
+        if google.write_enabled:
+            return _fail(
+                "Google ki screen par chaaron box (Gmail padhna, Gmail draft banana, Calendar dekhna, "
+                "Calendar event banana) tick karne the. Dobara 'Google connect karo' dabao aur "
+                "chaaron tick karo."
+            )
         return _fail(
             "Google ki screen par dono box (Gmail padhna aur Calendar dekhna) tick karne the. "
             "Dobara 'Google connect karo' dabao aur dono tick karo."
@@ -175,9 +191,23 @@ async def google_check(
         return GoogleCheck(ok=False, reason=str(exc))
     if email != settings.owner_email.lower():
         return GoogleCheck(ok=False, reason="Token OWNER_EMAIL wale account ka nahi hai. Dobara connect karo.")
-    if google.scopes and missing_scopes(google.scopes):
+    if google.scopes and missing_scopes(google.scopes, READ_SCOPES):
         return GoogleCheck(
             ok=False,
             reason="Token mein Gmail aur Calendar dono ki permission nahi hai. Dobara connect karo.",
         )
-    return GoogleCheck(ok=True, email=email)
+    if not google.write_enabled:
+        return GoogleCheck(ok=True, email=email)
+    # Flag on: padhna theek hai, ab write permissions alag se batao. Purana
+    # read-only token bhi padhne ke liye chalta rehta hai (ok=True).
+    if google.has_write_scopes:
+        return GoogleCheck(ok=True, email=email, write_ok=True)
+    return GoogleCheck(
+        ok=True,
+        email=email,
+        write_ok=False,
+        reason=(
+            "Padhna theek hai, par token mein Gmail draft aur Calendar event ki permission nahi hai. "
+            "Test page par dobara 'Google connect karo', chaaron box tick karo, naya token Cloud Run mein daalo."
+        ),
+    )

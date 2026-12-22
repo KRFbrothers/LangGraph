@@ -5,7 +5,8 @@ from fastapi.testclient import TestClient
 
 from app.google.oauth import make_state
 from app.main import create_app
-from tests.google_fakes import FakeGoogle
+from app.google.oauth import CALENDAR_EVENTS, CALENDAR_READONLY, GMAIL_COMPOSE, GMAIL_READONLY
+from tests.google_fakes import ALL4, FakeGoogle
 
 KEY = {"X-API-Key": "test-key"}
 
@@ -17,9 +18,9 @@ def fake():
 
 @pytest.fixture
 def make_client(settings, make_graph, fake):
-    def _make(refresh_token="", with_google=True):
+    def _make(refresh_token="", with_google=True, write_enabled=False):
         graph, _ = make_graph("x")
-        google = fake.oauth(refresh_token)[0] if with_google else None
+        google = fake.oauth(refresh_token, write_enabled=write_enabled)[0] if with_google else None
         return TestClient(create_app(settings=settings, graph=graph, google=google),
                           base_url="https://agent.example.run.app")
     return _make
@@ -119,7 +120,8 @@ def test_check(make_client, fake):
     with make_client(refresh_token="rt-saved") as c:
         assert c.get("/v1/google/status", headers=KEY).json()["connected"] is True
         assert c.post("/v1/google/check", headers=KEY).json() == {
-            "ok": True, "email": "owner@example.com", "reason": None}
+            "ok": True, "email": "owner@example.com", "reason": None,
+            "write_ok": None}  # flag off: write ka zikr hi nahi
         fake.refresh_error = "invalid_grant"
     with make_client(refresh_token="rt-saved") as c:
         body = c.post("/v1/google/check", headers=KEY).json()
@@ -136,3 +138,66 @@ def test_test_page_has_google_buttons(make_client):
     with make_client() as c:
         html = c.get("/").text
     assert "Google connect karo" in html and "/v1/google/connect" in html
+
+
+# ---------- Phase 5A: GOOGLE_WRITE_ENABLED ----------
+
+
+def _scopes_in(url: str) -> set[str]:
+    from urllib.parse import parse_qs, urlparse
+
+    return set(parse_qs(urlparse(url).query)["scope"][0].split())
+
+
+def test_connect_flag_off_asks_only_read(make_client):
+    with make_client() as c:
+        url = c.post("/v1/google/connect", headers=KEY).json()["auth_url"]
+    assert _scopes_in(url) == {GMAIL_READONLY, CALENDAR_READONLY}
+    assert "compose" not in url and "calendar.events" not in url
+
+
+def test_connect_flag_on_asks_four(make_client):
+    with make_client(write_enabled=True) as c:
+        url = c.post("/v1/google/connect", headers=KEY).json()["auth_url"]
+    assert _scopes_in(url) == {GMAIL_READONLY, CALENDAR_READONLY, GMAIL_COMPOSE, CALENDAR_EVENTS}
+
+
+def test_callback_flag_on_needs_four_boxes(make_client, settings, fake):
+    """Flag on par sirf 2 read box tick kiye = token revoke, chaaron box wala message."""
+    with make_client(write_enabled=True) as c:
+        r = c.get("/v1/google/callback", params={"code": "good", "state": state(settings)})
+    assert r.status_code == 400 and "rt-good" not in r.text and "chaaron box" in r.text
+    assert fake.revoked == ["rt-good"]
+
+
+def test_callback_flag_on_all_four_shows_token(make_client, settings, fake):
+    with make_client(write_enabled=True) as c:
+        r = c.get("/v1/google/callback", params={"code": "write", "state": state(settings)})
+    assert r.status_code == 200 and "rt-write" in r.text
+    assert fake.revoked == []
+
+
+def test_callback_flag_off_accepts_extra_write_scopes(make_client, settings, fake):
+    """Flag off par 4 scopes wala token bhi chalega (sirf 2 read zaroori hain)."""
+    with make_client() as c:
+        r = c.get("/v1/google/callback", params={"code": "write", "state": state(settings)})
+    assert r.status_code == 200 and fake.revoked == []
+
+
+def test_check_flag_on_reports_write(make_client, fake):
+    # Purana read-only token: padhna ok, write nahi
+    with make_client(refresh_token="rt-saved", write_enabled=True) as c:
+        body = c.post("/v1/google/check", headers=KEY).json()
+    assert body["ok"] is True and body["write_ok"] is False and "chaaron box" in body["reason"]
+    # Naya 4 scope wala token
+    fake.refresh_scope = ALL4
+    with make_client(refresh_token="rt-saved", write_enabled=True) as c:
+        body = c.post("/v1/google/check", headers=KEY).json()
+    assert body == {"ok": True, "email": "owner@example.com", "reason": None, "write_ok": True}
+
+
+def test_check_flag_off_ignores_write_scopes(make_client, fake):
+    fake.refresh_scope = ALL4
+    with make_client(refresh_token="rt-saved") as c:
+        body = c.post("/v1/google/check", headers=KEY).json()
+    assert body["ok"] is True and body["write_ok"] is None

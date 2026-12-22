@@ -1,4 +1,4 @@
-"""Owner ke Gmail aur Calendar ke liye Google login (OAuth), sirf padhne ki permission.
+"""Owner ke Gmail aur Calendar ke liye Google login (OAuth).
 
 Ye kaise kaam karta hai (simple shabdon mein):
 1. Tum test page par "Google connect karo" dabate ho. App tumhe Google ki
@@ -12,8 +12,13 @@ Ye kaise kaam karta hai (simple shabdon mein):
    GOOGLE_REFRESH_TOKEN secret ke roop mein daalte ho. App use kahin save
    nahi karta (na DB, na git).
 
-Sirf 2 permissions: gmail.readonly aur calendar.readonly. App mail bhej,
-delete ya calendar badal nahi sakta.
+Permissions GOOGLE_WRITE_ENABLED par depend karti hain:
+- false (default): sirf 2, gmail.readonly aur calendar.readonly. App mail
+  bhej, delete ya calendar badal nahi sakta. Aaj jaisa.
+- true (Phase 5): upar ki 2 + gmail.compose (draft banana) aur
+  calendar.events (event banana). Dhyaan: Google ke hisaab se gmail.compose
+  send bhi allow karta hai (sirf-draft wala scope hota hi nahi). Isliye send
+  ki rok code mein hai: GmailWriter mein send ka function hi nahi hai.
 
 Nayi pip dependency nahi: Google se baat httpx se seedhi hoti hai (Drive jaisa).
 """
@@ -31,7 +36,12 @@ import jwt
 
 GMAIL_READONLY = "https://www.googleapis.com/auth/gmail.readonly"
 CALENDAR_READONLY = "https://www.googleapis.com/auth/calendar.readonly"
-SCOPES = [GMAIL_READONLY, CALENDAR_READONLY]
+GMAIL_COMPOSE = "https://www.googleapis.com/auth/gmail.compose"  # Phase 5: sirf draft
+CALENDAR_EVENTS = "https://www.googleapis.com/auth/calendar.events"  # Phase 5: event banana
+# Read-only mode (default). Purana naam SCOPES isi ka hai.
+READ_SCOPES = [GMAIL_READONLY, CALENDAR_READONLY]
+SCOPES = READ_SCOPES
+WRITE_SCOPES = [GMAIL_COMPOSE, CALENDAR_EVENTS]
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -58,9 +68,17 @@ class TokenGrant:
     scopes: set[str] = field(default_factory=set)
 
 
-def missing_scopes(granted: set[str]) -> list[str]:
-    """Google ki screen par koi box untick kiya ho to wo yahan dikhega."""
-    return [s for s in SCOPES if s not in granted]
+def scopes_for(write_enabled: bool) -> list[str]:
+    """Google screen par kaunsi permissions maangni hain. Flag off = sirf 2 read."""
+    return READ_SCOPES + WRITE_SCOPES if write_enabled else list(READ_SCOPES)
+
+
+def missing_scopes(granted: set[str], required: list[str] | None = None) -> list[str]:
+    """Google ki screen par koi box untick kiya ho to wo yahan dikhega.
+
+    required na do to sirf 2 read scopes check hote hain (purana behaviour).
+    """
+    return [s for s in (required or READ_SCOPES) if s not in granted]
 
 
 # ---------- state: "ye request sach mein owner ne shuru ki thi" ----------
@@ -125,7 +143,10 @@ def _google_error(r: httpx.Response, what: str) -> GoogleAuthError:
 
 
 class GoogleOAuth:
-    """Owner ke Google account ke tokens. Sirf ek account, sirf read-only."""
+    """Owner ke Google account ke tokens. Sirf ek account.
+
+    write_enabled=False (default) = sirf read-only scopes maangta hai.
+    """
 
     def __init__(
         self,
@@ -134,8 +155,10 @@ class GoogleOAuth:
         client_secret: str,
         refresh_token: str = "",
         clock=time.monotonic,
+        write_enabled: bool = False,
     ):
         self._http = http
+        self.write_enabled = bool(write_enabled)
         self.client_id = client_id.strip()
         self._client_secret = client_secret.strip()
         self._refresh_token = refresh_token.strip()
@@ -150,13 +173,26 @@ class GoogleOAuth:
     def connected(self) -> bool:
         return bool(self._refresh_token)
 
+    @property
+    def required_scopes(self) -> list[str]:
+        """Is mode mein connect screen kaunsi permissions maangegi."""
+        return scopes_for(self.write_enabled)
+
+    @property
+    def has_write_scopes(self) -> bool:
+        """Pichhle token mein dono write permissions hain? (flag off = hamesha False)
+
+        self.scopes access_token() ke baad bharta hai. Khaali = abhi pata nahi = False.
+        """
+        return self.write_enabled and all(s in self.scopes for s in WRITE_SCOPES)
+
     # ---------- connect (ek baar) ----------
     def auth_url(self, redirect_uri: str, state: str) -> str:
         params = {
             "client_id": self.client_id,
             "redirect_uri": redirect_uri,
             "response_type": "code",
-            "scope": " ".join(SCOPES),
+            "scope": " ".join(self.required_scopes),
             # offline = refresh token chahiye; consent = har baar naya refresh token mile
             "access_type": "offline",
             "prompt": "consent",
@@ -239,3 +275,35 @@ class GoogleOAuth:
         if r.status_code != 200:
             raise _google_error(r, "Gmail profile")
         return str(r.json().get("emailAddress", "")).lower()
+
+
+async def post_with_retry(
+    http: httpx.AsyncClient,
+    google: GoogleOAuth,
+    url: str,
+    *,
+    json: dict,
+    params: dict | None = None,
+) -> httpx.Response:
+    """Google ko POST, owner ke access token ke saath.
+
+    401 aaye (token beech mein expire) to ek baar naya token lekar dobara.
+    Bas ek retry, loop nahi (Drive client jaisa, PR 20).
+    GoogleAuthError (token nahi mila) aur httpx.HTTPError (network) upar jaate hain.
+    """
+    token = await google.access_token()
+    for attempt in range(2):
+        r = await http.post(url, json=json, params=params,
+                            headers={"Authorization": f"Bearer {token}"})
+        if r.status_code != 401 or attempt == 1:
+            return r
+        token = await google.access_token(force=True)
+    return r  # yahan tak nahi aata
+
+
+def insufficient_scope(r: httpx.Response) -> bool:
+    """403 jo permission (scope) na hone se aaya, API band hone se nahi."""
+    if r.status_code != 403:
+        return False
+    text = r.text.lower()
+    return "insufficient" in text or "access_token_scope_insufficient" in text
