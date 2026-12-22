@@ -55,6 +55,28 @@ def test_google_login_off_without_client_id(client):
     assert r.status_code == 401
 
 
+def test_google_login_runs_token_check_off_event_loop(client, monkeypatch):
+    """Google token check (sync network call) thread mein chale, event loop par nahi."""
+    import asyncio
+
+    from app.api import routes_auth
+
+    seen = {}
+
+    def fake_verify(token, settings):
+        try:
+            asyncio.get_running_loop()
+            seen["on_loop"] = True
+        except RuntimeError:  # thread mein koi loop nahi chal raha: sahi
+            seen["on_loop"] = False
+        return "owner@example.com"
+
+    monkeypatch.setattr(routes_auth, "verify_google_token", fake_verify)
+    r = client.post("/v1/auth/google", json={"id_token": "x"})
+    assert r.status_code == 200 and r.json()["access_token"]
+    assert seen == {"on_loop": False}
+
+
 def test_stream_when_daily_limit_reached(settings, make_graph):
     graph, _ = make_graph("x", limit=0)
     with TestClient(create_app(settings=settings, graph=graph)) as c:

@@ -36,6 +36,10 @@ class DriveError(Exception):
     """User ko dikhane layak wajah, Hinglish mein."""
 
 
+# Network toota (timeout, connection band): ek file ka error poori sync na giraye.
+NETWORK_ERROR = "Google Drive tak pahunch nahi paaye. Thodi der baad try karo."
+
+
 @dataclass
 class DriveFile:
     id: str
@@ -134,14 +138,17 @@ class GoogleDrive:
     # ---------- API calls ----------
     async def _get(self, path: str, params: dict) -> httpx.Response:
         token = await self._token()
-        r = await self._http.get(
-            f"{API}/{path}", params=params, headers={"Authorization": f"Bearer {token}"}
-        )
-        if r.status_code == 401:  # token beech mein expire: ek baar naya lo
-            token = await self._token(force=True)
+        try:
             r = await self._http.get(
                 f"{API}/{path}", params=params, headers={"Authorization": f"Bearer {token}"}
             )
+            if r.status_code == 401:  # token beech mein expire: ek baar naya lo
+                token = await self._token(force=True)
+                r = await self._http.get(
+                    f"{API}/{path}", params=params, headers={"Authorization": f"Bearer {token}"}
+                )
+        except httpx.HTTPError as exc:
+            raise DriveError(NETWORK_ERROR) from exc
         return r
 
     @staticmethod
@@ -215,11 +222,27 @@ class GoogleDrive:
     async def download(self, file_id: str, max_bytes: int) -> bytes:
         """Poori file memory mein. max_bytes se badi ho to beech mein rok do."""
         token = await self._token()
+        try:
+            data = await self._download_once(file_id, max_bytes, token, retry_on_401=True)
+            if data is None:  # 401: token beech mein expire, ek baar naya lekar dobara
+                token = await self._token(force=True)
+                data = await self._download_once(file_id, max_bytes, token, retry_on_401=False)
+        except httpx.HTTPError as exc:  # timeout ya beech stream mein connection toota
+            raise DriveError(NETWORK_ERROR) from exc
+        return data
+
+    async def _download_once(
+        self, file_id: str, max_bytes: int, token: str, *, retry_on_401: bool
+    ) -> bytes | None:
+        """Ek koshish. Pehli baar 401 aaye to None (upar wala naya token lekar dobara bulata hai)."""
         url = f"{API}/files/{file_id}"
         params = {"alt": "media", "supportsAllDrives": "true"}
         async with self._http.stream(
             "GET", url, params=params, headers={"Authorization": f"Bearer {token}"}
         ) as r:
+            if r.status_code == 401 and retry_on_401:
+                await r.aread()
+                return None
             if r.status_code != 200:
                 await r.aread()
                 raise self._api_error(r, "Drive file")

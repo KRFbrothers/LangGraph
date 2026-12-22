@@ -128,3 +128,47 @@ async def test_search_as_text_when_nothing_found_or_quota_gone():
     assert "kuch nahi mila" in await svc.search_as_text("kuch bhi")
     svc.embedder.fail = True
     assert "nahi ho paya" in await svc.search_as_text("kuch bhi")
+
+
+# ---------- Supabase Storage: network error ----------
+def _storage(exc: Exception):
+    import httpx
+
+    from app.rag.storage import SupabaseStorage
+
+    def handler(req):
+        raise exc
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return SupabaseStorage("https://x.supabase.co", "sb_secret_x", "agent-docs", http), http
+
+
+@pytest.mark.parametrize("kind", ["timeout", "connect"])
+async def test_storage_network_error_becomes_storage_error(kind):
+    """Timeout ya connection toota: teeno calls saaf StorageError dein, httpx error nahi."""
+    import httpx
+
+    from app.rag.storage import StorageError
+
+    exc = httpx.ReadTimeout("slow") if kind == "timeout" else httpx.ConnectError("band")
+    storage, http = _storage(exc)
+    with pytest.raises(StorageError, match="pahunch nahi paaye") as info:
+        await storage.ensure_bucket()
+    assert info.value.__cause__ is exc
+    with pytest.raises(StorageError, match="pahunch nahi paaye"):
+        await storage.upload("a/b.pdf", b"%PDF", "application/pdf")
+    with pytest.raises(StorageError, match="pahunch nahi paaye"):
+        await storage.delete("a/b.pdf")
+    await http.aclose()
+
+
+async def test_delete_still_removes_row_when_storage_times_out():
+    """Storage timeout par bhi delete 500 nahi deta: DB row hat jaati hai."""
+    import httpx
+
+    svc = make_service()
+    res = await svc.upload("a.pdf", make_pdf(["budget"]))
+    svc.storage, http = _storage(httpx.ReadTimeout("slow"))
+    assert await svc.delete(res.document.id)
+    assert await svc.list() == []
+    await http.aclose()
