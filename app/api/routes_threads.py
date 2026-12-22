@@ -3,21 +3,34 @@
 POST /v1/threads                       -> naya thread (conversation) id
 GET  /v1/threads/{id}/messages         -> purane messages
 POST /v1/threads/{id}/runs/stream      -> message bhejo, jawab SSE mein aata hai
+POST /v1/threads/{id}/runs/resume      -> Phase 5B: /mail ya /event ka Approve/Reject, jawab SSE mein
+
+/mail ya /event par graph ruk jaata hai: stream mein `approval_required` event aata hai
+(preview ke saath), phir `done` {"status": "awaiting_approval"}. Approve tab tak kuch nahi
+karta jab tak ledger (write_actions) ka atomic claim na jeete (dekho app/approvals/service.py).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
-from app.api.deps import get_app_settings, get_graph, require_owner
-from app.api.schemas import ChatMessage, RunRequest, ThreadCreated, ThreadMessages
+from app.api.deps import get_app_settings, get_approvals, get_graph, require_owner
+from app.api.schemas import (
+    ChatMessage,
+    ResumeRequest,
+    RunRequest,
+    ThreadCreated,
+    ThreadMessages,
+)
 from app.api.sse import sse_event
+from app.approvals.service import DecideError, open_approval
 from app.config import Settings
 from app.graph.state import Context
 
@@ -90,6 +103,7 @@ async def run_stream(
     _: str = Depends(require_owner),
     graph=Depends(get_graph),
     settings: Settings = Depends(get_app_settings),
+    approvals=Depends(get_approvals),
 ) -> StreamingResponse:
     # recursion_limit: graph loop mein phase to itne steps par ruk jaaye.
     config = {
@@ -101,6 +115,13 @@ async def run_stream(
     async def events():
         sent_any = False
         try:
+            if approvals is not None:
+                # Naya message aaya: is chat ka koi khula /mail ya /event approval ab stale.
+                # Usse pehle band karo, taaki purana Approve button kuch na kar sake.
+                try:
+                    await approvals.close_open(thread_id)
+                except Exception:  # noqa: BLE001 - chat band nahi karna; row khud expire hogi
+                    log.exception("close_open fail (thread %s)", thread_id)
             async for chunk in graph.astream(
                 inputs,
                 config,
@@ -122,6 +143,17 @@ async def run_stream(
             # State ek hi baar padho (ek DB call): sources aur fallback text dono yahin se.
             snapshot = await graph.aget_state(config)
             values = snapshot.values or {}
+            approval = open_approval(snapshot)
+            if approval is not None:
+                # /mail ya /event: graph ruka hai, tumhare Approve/Reject ka intezaar.
+                yield sse_event("approval_required", {
+                    "action_id": approval["action_id"],
+                    "kind": approval.get("kind"),
+                    "preview": approval.get("preview", ""),
+                    "expires_at": approval.get("expires_at"),
+                })
+                yield sse_event("done", {"thread_id": thread_id, "status": "awaiting_approval"})
+                return
             if not sent_any:
                 # Jaise daily limit wala message: token stream nahi hua, poora bhejo.
                 msgs = values.get("messages", [])
@@ -135,6 +167,53 @@ async def run_stream(
         except Exception:  # noqa: BLE001 - user ko saaf error, logs mein detail
             log.exception("run failed for thread %s", thread_id)
             yield sse_event("error", {"message": "Kuch galat ho gaya. Thodi der baad try karo."})
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/{thread_id}/runs/resume")
+async def run_resume(
+    thread_id: str,
+    body: ResumeRequest,
+    _: str = Depends(require_owner),
+    graph=Depends(get_graph),
+    settings: Settings = Depends(get_app_settings),
+    approvals=Depends(get_approvals),
+) -> StreamingResponse:
+    """Approve ya Reject. Galat, purana ya pehle se decide hua action = 409 (Google call 0)."""
+    if approvals is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Write band hai.")
+    try:
+        decided = await approvals.decide(
+            graph, thread_id, body.action_id, body.decision, via=body.client
+        )
+    except DecideError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+    config = {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": settings.graph_recursion_limit,
+    }
+    # Claim ho chuka hai, ab graph ko poora chalao (response shuru hone se pehle).
+    # shield: browser beech mein band ho jaaye to bhi kaam adhoora na rahe.
+    error = None
+    text, final = "", decided.outcome
+    try:
+        text, final = await asyncio.shield(approvals.run(graph, decided, config))
+    except Exception:  # noqa: BLE001 - user ko saaf error, logs mein detail
+        log.exception("resume failed for thread %s", thread_id)
+        error = "Kuch galat ho gaya. Gmail Drafts ya Calendar dekh lo, phir dobara try karo."
+
+    async def events():
+        if error:
+            yield sse_event("error", {"message": error})
+            return
+        if text:
+            yield sse_event("token", {"text": text})
+        yield sse_event("done", {"thread_id": thread_id, "status": final})
 
     return StreamingResponse(
         events(),

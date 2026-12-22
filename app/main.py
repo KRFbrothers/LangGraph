@@ -22,9 +22,13 @@ Server start hote hi (lifespan):
    Scheduler ka token maana jaata hai.
 9. Phase 3 (PR C): tasks aur notes ki tables banao. Na banein to chat mein
    /task wagairah bas wajah batate hain; baaki sab chalta hai.
-10. Graph compile karo (router + research ke saath), aur ek eval graph jo
-   chat history save nahi karta (20 sawaalon ke test ke liye).
-11. Telegram bot (TELEGRAM_BOT_TOKEN ho to). Yahan network call nahi hota;
+10. Phase 5B: /mail aur /event (GOOGLE_WRITE_ENABLED=true ho tabhi). write_actions
+   table banao, Gmail/Calendar writers aur approvals service do. Kuch bhi missing ho
+   (flag off, Google connect nahi, table nahi bani) to sirf write band; /mail par
+   bas wajah aati hai, baaki sab chalta hai.
+11. Graph compile karo (router + research ke saath), aur ek eval graph jo
+   chat history save nahi karta (20 sawaalon ke test ke liye). Eval graph mein write band.
+12. Telegram bot (TELEGRAM_BOT_TOKEN ho to). Yahan network call nahi hota;
    webhook test page ke "Telegram jodo" button se judta hai.
 
 Tests mein graph (aur docs) bahar se diya jaata hai, tab DB touch nahi hota.
@@ -69,6 +73,17 @@ GOOGLE_OFF_NO_CONFIG = (
     "Google connect band hai: Cloud Run mein GOOGLE_OAUTH_CLIENT_ID aur "
     "GOOGLE_OAUTH_CLIENT_SECRET daalo."
 )
+
+WRITE_OFF_FLAG = "Write band hai (GOOGLE_WRITE_ENABLED=false). Kuch nahi bana."
+WRITE_OFF_NO_GOOGLE = (
+    "Write band hai: pehle Google connect chalu karo (GOOGLE_OAUTH_CLIENT_ID/SECRET aur "
+    "GOOGLE_REFRESH_TOKEN). Kuch nahi bana."
+)
+WRITE_OFF_NO_TABLE = (
+    "Write band hai: database mein write_actions table nahi ban paayi (Cloud Run logs dekho). "
+    "Kuch nahi bana."
+)
+WRITE_OFF_EVAL = "Eval mein /mail aur /event band hain. Kuch nahi bana."
 
 TASKS_OFF_NO_TABLE = (
     "Tasks abhi band hain: database mein tasks table nahi ban paayi (Cloud Run logs dekho)."
@@ -191,6 +206,38 @@ async def _setup_brief(settings: Settings, pool, http_client, google, model, cou
     return brief, None
 
 
+async def _setup_write(settings: Settings, pool, http_client, google, model, counter):
+    """Phase 5B: (approvals service, write_flow, band hone ki wajah). Band = (None, None, wajah)."""
+    from app.approvals.service import ApprovalService
+    from app.approvals.store import PostgresApprovalStore, ensure_write_actions_table
+    from app.google.calendar_write import CalendarWriter
+    from app.google.gmail_write import GmailWriter
+    from app.graph.write_flow import WriteFlow
+
+    if not settings.google_write_enabled:
+        return None, None, WRITE_OFF_FLAG
+    if google is None or not google.connected:
+        return None, None, WRITE_OFF_NO_GOOGLE
+    try:
+        await ensure_write_actions_table(pool, settings.db_schema)
+    except Exception:  # noqa: BLE001 - write ki wajah se chat band nahi karna
+        log.exception("write_actions table nahi bani; write band")
+        return None, None, WRITE_OFF_NO_TABLE
+    store = PostgresApprovalStore(pool, settings.db_schema)
+    flow = WriteFlow(
+        store=store,
+        gmail=GmailWriter(http_client, google),
+        calendar=CalendarWriter(http_client, google),
+        google=google,
+        model=model,
+        counter=counter,
+        ttl_minutes=settings.write_approval_ttl_minutes,
+        llm_timeout_seconds=settings.write_llm_timeout_seconds,
+    )
+    log.info("Write ready (/mail draft, /event, approval %d min)", settings.write_approval_ttl_minutes)
+    return ApprovalService(store), flow, None
+
+
 def _setup_telegram(settings: Settings, http_client):
     """TelegramBot banao, ya None (token nahi)."""
     from app.telegram.api import TelegramAPI, webhook_secret
@@ -281,6 +328,7 @@ def create_app(
     scheduler_auth=None,
     tasks=None,
     telegram=None,
+    approvals=None,
 ) -> FastAPI:
     settings = settings or get_settings()
 
@@ -303,6 +351,7 @@ def create_app(
             app.state.scheduler_auth = scheduler_auth
             app.state.tasks = tasks
             app.state.telegram = telegram
+            app.state.approvals = approvals
             yield
             return
 
@@ -374,8 +423,11 @@ def create_app(
             app.state.scheduler_auth = _setup_scheduler_auth(settings)
             app.state.telegram = _setup_telegram(settings, http_client)
             tools_model = build_chat_model(settings, tools) if tools else None
+            app.state.approvals, write_flow, write_off = await _setup_write(
+                settings, pool, http_client, app.state.google, chat_model, app.state.counter
+            )
 
-            def _graph(checkpointer_):
+            def _graph(checkpointer_, write_flow_=None, write_off_=WRITE_OFF_EVAL):
                 return build_graph(
                     chat_model,
                     app.state.counter,
@@ -388,10 +440,12 @@ def create_app(
                     researcher=researcher,
                     task_commands=task_commands,
                     brief_on=app.state.brief is not None,
+                    write_flow=write_flow_,
+                    write_off_reason=write_off_,
                 )
 
-            app.state.graph = _graph(checkpointer)
-            # Eval ke liye: same graph, par chat history save nahi hoti.
+            app.state.graph = _graph(checkpointer, write_flow, write_off or WRITE_OFF_FLAG)
+            # Eval ke liye: same graph, par chat history save nahi hoti, aur write band.
             app.state.eval_graph = _graph(None)
             yield
         finally:

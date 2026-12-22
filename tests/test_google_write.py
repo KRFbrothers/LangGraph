@@ -297,14 +297,21 @@ def test_calendar_writer_has_no_delete_or_update():
 
 
 def test_writers_not_in_chat_tools():
-    """5A mein writers kahin nahi jude: na graph tools, na main.py."""
+    """Writers kabhi chat graph ke tools nahi. 5B se main.py sirf _setup_write mein unhe banata hai
+    (write path ke liye, flag on ho tabhi). LLM ko koi write tool bind nahi hota."""
     import inspect
 
     import app.graph.main_graph as main_graph
     import app.graph.tools as tools
     import app.main as main
 
-    for mod in (tools, main_graph, main):
+    for mod in (tools, main_graph):
         src = inspect.getsource(mod)
         assert "GmailWriter" not in src and "CalendarWriter" not in src
         assert "gmail_write" not in src and "calendar_write" not in src
+    main_src = inspect.getsource(main)
+    setup_src = inspect.getsource(main._setup_write)
+    assert main_src.count("GmailWriter") == setup_src.count("GmailWriter") > 0
+    assert main_src.count("CalendarWriter") == setup_src.count("CalendarWriter") > 0
+    # Writers tools ki list mein nahi jaate.
+    assert "make_docs_tool" in main_src and "GmailWriter(" not in inspect.getsource(tools)

@@ -21,6 +21,9 @@ class AgentState(TypedDict, total=False):
     research_query: str  # search ke liye sawaal (command hata kar)
     research_text: str  # search results ka text, jo model padhta hai
     sources: list[dict]  # kaunsi PDF ka page / kaunsa link mila
+    # --- Phase 5B: /mail, /event approval ---
+    # action_id, kind, payload_hash, preview, expires_at, status (ledger se). Khaali = koi nahi.
+    pending_action: dict
 
 
 @dataclass
