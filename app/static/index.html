@@ -23,6 +23,9 @@
   #evalList li { padding: 6px 0; border-bottom: 1px solid #eee; }
   .pass { color: #1b7f3a; font-weight: 600; }
   .fail { color: #b00020; font-weight: 600; }
+  .approval { border: 2px solid #c58a00; border-radius: 8px; padding: 10px; margin: 8px 0 16px; background: #fffaf0; }
+  .approval pre { white-space: pre-wrap; font-family: inherit; margin: 0 0 8px; }
+  .approval button { margin-right: 8px; }
 </style>
 </head>
 <body>
@@ -34,7 +37,7 @@
 </p>
 <div id="log"></div>
 <form id="f">
-  <input id="msg" type="text" placeholder="Message likho... (yaad rakho: ... se memory save hoti hai)" autocomplete="off">
+  <input id="msg" type="text" placeholder="Message likho... (yaad rakho: ... se memory, /mail aur /event Approve ke baad)" autocomplete="off">
   <button>Bhejo</button>
 </form>
 <p class="muted">Tasks aur notes (Gemini call nahi): <b>/task</b> kaam, <b>/tasks</b>, <b>/done</b> 3,
@@ -143,23 +146,8 @@ async function newThread() {
 }
 document.getElementById('newThread').onclick = newThread;
 
-document.getElementById('f').onsubmit = async (e) => {
-  e.preventDefault();
-  const text = document.getElementById('msg').value.trim();
-  if (!text) return;
-  document.getElementById('msg').value = '';
-  if (!threadId) await newThread();
-  if (!threadId) return;
-  add('user', 'Tum: ' + text);
-  const bot = add('bot', 'Soch raha hai…');
-  bot.style.opacity = 0.6;
-  let gotText = false;
-  let botText = '';
-  const r = await fetch(`/v1/threads/${threadId}/runs/stream`, {
-    method: 'POST', headers: headers(), body: JSON.stringify({ message: text, client: 'web' })
-  });
-  if (!r.ok) { bot.className = 'err'; bot.textContent = 'Error: ' + r.status; return; }
-  // SSE ko fetch se padhna: "event: x\ndata: {...}\n\n" blocks
+// SSE ko fetch se padhna: "event: x\ndata: {...}\n\n" blocks. Har event par onEvent(naam, data).
+async function readSSE(r, onEvent) {
   const reader = r.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
@@ -175,19 +163,89 @@ document.getElementById('f').onsubmit = async (e) => {
         if (line.startsWith('event: ')) ev = line.slice(7);
         else if (line.startsWith('data: ')) data += line.slice(6);
       }
-      const payload = data ? JSON.parse(data) : {};
-      if (ev === 'token') {
-        if (!gotText) { botText = ''; bot.style.opacity = 1; gotText = true; }
-        botText += payload.text;
-        bot.innerHTML = renderMd(botText);
-      } else if (ev === 'error') {
-        bot.className = 'err'; bot.style.opacity = 1; bot.textContent = payload.message;
-      } else if (ev === 'done' && !gotText) {
-        bot.style.opacity = 1; bot.textContent = '(Model ne khaali jawab diya)';
-      }
+      onEvent(ev, data ? JSON.parse(data) : {});
       log.scrollTop = log.scrollHeight;
     }
   }
+}
+
+// Phase 5B: /mail ya /event ka preview card, Approve / Reject ke saath.
+// Preview textContent se dikhta hai (HTML nahi banta). Click par dono buttons turant band,
+// taaki double-click se do request na jaayein (server phir bhi sirf ek ko maanta hai).
+function showApproval(a, tid) {
+  const card = document.createElement('div');
+  card.className = 'approval';
+  const pre = document.createElement('pre');
+  pre.textContent = a.preview;
+  card.appendChild(pre);
+  const until = a.expires_at ? new Date(a.expires_at).toLocaleTimeString() : '';
+  const note = document.createElement('div');
+  note.className = 'muted';
+  note.textContent = until ? `Approve ${until} tak chalega.` : '';
+  const ok = document.createElement('button'); ok.textContent = 'Approve';
+  const no = document.createElement('button'); no.textContent = 'Reject';
+  card.appendChild(ok); card.appendChild(no); card.appendChild(note);
+  log.appendChild(card);
+  log.scrollTop = log.scrollHeight;
+  const decide = async (decision) => {
+    ok.disabled = true; no.disabled = true;
+    const res = add('bot', decision === 'approve' ? 'Approve ho raha hai…' : 'Cancel ho raha hai…');
+    res.style.opacity = 0.6;
+    const r = await fetch(`/v1/threads/${tid}/runs/resume`, {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({ action_id: a.action_id, decision, client: 'web' })
+    });
+    if (!r.ok) {
+      let msg = 'Error: ' + r.status;
+      try { msg = (await r.json()).detail || msg; } catch (_) {}
+      res.className = 'err'; res.style.opacity = 1; res.textContent = msg;
+      return;
+    }
+    let text = '';
+    await readSSE(r, (ev, payload) => {
+      if (ev === 'token') { text += payload.text; res.style.opacity = 1; res.innerHTML = renderMd(text); }
+      else if (ev === 'error') { res.className = 'err'; res.style.opacity = 1; res.textContent = payload.message; }
+      else if (ev === 'done') { note.textContent = 'Status: ' + (payload.status || 'done'); }
+    });
+  };
+  ok.onclick = () => decide('approve');
+  no.onclick = () => decide('reject');
+}
+
+document.getElementById('f').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = document.getElementById('msg').value.trim();
+  if (!text) return;
+  document.getElementById('msg').value = '';
+  if (!threadId) await newThread();
+  if (!threadId) return;
+  // Naya message aate hi purane (khule) Approve buttons band: server unhe stale maanta hai.
+  document.querySelectorAll('.approval button').forEach(b => { b.disabled = true; });
+  add('user', 'Tum: ' + text);
+  const bot = add('bot', 'Soch raha hai…');
+  bot.style.opacity = 0.6;
+  let gotText = false;
+  let botText = '';
+  const tid = threadId;
+  const r = await fetch(`/v1/threads/${tid}/runs/stream`, {
+    method: 'POST', headers: headers(), body: JSON.stringify({ message: text, client: 'web' })
+  });
+  if (!r.ok) { bot.className = 'err'; bot.textContent = 'Error: ' + r.status; return; }
+  await readSSE(r, (ev, payload) => {
+    if (ev === 'token') {
+      if (!gotText) { botText = ''; bot.style.opacity = 1; gotText = true; }
+      botText += payload.text;
+      bot.innerHTML = renderMd(botText);
+    } else if (ev === 'approval_required') {
+      gotText = true;
+      bot.style.opacity = 1; bot.textContent = 'Ye karne se pehle tumhara Approve chahiye:';
+      showApproval(payload, tid);
+    } else if (ev === 'error') {
+      bot.className = 'err'; bot.style.opacity = 1; bot.textContent = payload.message;
+    } else if (ev === 'done' && !gotText) {
+      bot.style.opacity = 1; bot.textContent = '(Model ne khaali jawab diya)';
+    }
+  });
 };
 
 // ---------- Phase 2: PDFs ----------

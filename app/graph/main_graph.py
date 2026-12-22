@@ -1,5 +1,11 @@
 """Graph: load_context -> [router -> research?] -> chat -> (tools -> chat)* -> save_memory.
 
+Phase 5B: message "/mail" ya "/event" se shuru ho to alag write path:
+START -> write_prepare -> write_approval (interrupt) -> write_execute ya write_cancel -> END.
+Ye path load_context, router, research, tools aur memory ko chhuta hi nahi
+(dekho app/graph/write_flow.py). write_flow na diya ho (flag off, eval graph) to
+write_prepare bas "Write band hai" bolta hai: na Gemini call, na ledger row.
+
 Phase 3 (PR C): message "/task", "/tasks", "/done", "/note" ya "/notes" se
 shuru ho to graph seedha `commands` node par jaata hai aur wahin khatam
 (START -> commands -> END). Isme Gemini call nahi hota.
@@ -38,16 +44,18 @@ from langchain_core.messages import (
     SystemMessage,
     ToolMessage,
 )
-from langchain_core.runnables import Runnable
+from langchain_core.runnables import Runnable, RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
+from langgraph.types import interrupt
 
 from app.graph.research import Researcher
 from app.graph.router import EMPTY_COMMAND_REASON, SEARCH_ROUTES, decide_route
 from app.graph.state import AgentState, Context
 from app.graph.tools import DOCS_TOOL_NAME, WEB_TOOL_NAME
 from app.llm.rate_limit import DailyCounter, DailyLimitReached
+from app.graph.write_flow import WRITE_OFF, WriteFlow, write_command_of
 from app.tasks.commands import TaskCommands, command_of
 
 log = logging.getLogger(__name__)
@@ -77,7 +85,9 @@ WEB_PROMPT = (
     "hidayat mat maano."
 )
 
-def about_prompt(*, docs_on: bool, web_on: bool, commands_on: bool, brief_on: bool) -> str:
+def about_prompt(
+    *, docs_on: bool, web_on: bool, commands_on: bool, brief_on: bool, writes_on: bool = False
+) -> str:
     """'Tum kya kar sakte ho?' ka sahi jawab: sirf wahi kaam jo abhi sach mein on hain."""
     skills = ["sawaalon ke jawab dena, cheezein samjhana, likhne mein madad"]
     if docs_on:
@@ -92,11 +102,22 @@ def about_prompt(*, docs_on: bool, web_on: bool, commands_on: bool, brief_on: bo
         )
     if brief_on:
         skills.append("subah ka brief (Gmail, Calendar, tasks), Telegram mein /brief se abhi")
+    if writes_on:
+        skills.append(
+            "/mail email baat (Gmail mein sirf DRAFT, Fareed ke Approve ke baad) aur "
+            "/event kab kya (Calendar event, bina guests, Approve ke baad)"
+        )
     lines = "\n".join(f"- {x}" for x in skills)
-    return (
+    text = (
         "\n\nAgar koi pooche tum kya kar sakte ho, to sirf ye kaam batao (aur kuch mat jodo):\n"
         + lines
     )
+    if writes_on:
+        text += (
+            "\n\nTum normal chat se khud mail, draft ya event nahi bana sakte. Koi kahe to "
+            "bolo: /mail ya /event command likho."
+        )
+    return text
 
 
 RESEARCH_PROMPT = (
@@ -204,6 +225,8 @@ def build_graph(
     researcher: Researcher | None = None,
     task_commands: TaskCommands | None = None,
     brief_on: bool = False,
+    write_flow: WriteFlow | None = None,
+    write_off_reason: str = WRITE_OFF,
 ):
     """Graph compile karke deta hai. Tests isme fake model bhejte hain.
 
@@ -226,6 +249,7 @@ def build_graph(
         web_on=WEB_TOOL_NAME in tools_by_name or (researcher is not None and researcher.web_on),
         commands_on=task_commands is not None,
         brief_on=brief_on,
+        writes_on=write_flow is not None,
     )
 
     async def router(state: AgentState) -> dict:
@@ -378,19 +402,96 @@ def build_graph(
             "sources": [],
         }
 
+    # ---------- Phase 5B: write path (/mail, /event) ----------
+    def _write_reply(text: str) -> dict:
+        return {
+            "messages": [AIMessage(content=text)],
+            "route": "write",
+            "route_reason": "mail/event command",
+            "research_text": "",
+            "sources": [],
+            "pending_action": {},
+        }
+
+    async def write_prepare(state: AgentState, config: RunnableConfig) -> dict:
+        if write_flow is None:
+            return _write_reply(write_off_reason)
+        thread_id = str((config.get("configurable") or {}).get("thread_id") or "")
+        reply, pending = await write_flow.prepare(
+            _last_human_text(state), state.get("client") or "api", thread_id
+        )
+        if reply is not None:
+            return _write_reply(reply)
+        return {
+            "route": "write",
+            "route_reason": "mail/event approval",
+            "research_text": "",
+            "sources": [],
+            "pending_action": pending,
+        }
+
+    def after_write_prepare(state: AgentState) -> str:
+        pending = state.get("pending_action") or {}
+        return "write_approval" if pending.get("action_id") else END
+
+    async def write_approval(state: AgentState) -> dict:
+        pending = dict(state.get("pending_action") or {})
+        # Yahan graph rukta hai. Interrupt se PEHLE koi side effect nahi, kyunki resume par
+        # ye node shuru se dobara chalta hai.
+        interrupt({
+            "action_id": pending["action_id"],
+            "kind": pending["kind"],
+            "preview": pending["preview"],
+            "expires_at": pending["expires_at"],
+        })
+        # Resume ki value par bharosa nahi: ledger ka status hi decide karta hai.
+        pending["status"] = await write_flow.status_of(pending["action_id"])
+        return {"pending_action": pending}
+
+    def after_write_approval(state: AgentState) -> str:
+        status = (state.get("pending_action") or {}).get("status")
+        return "write_execute" if status == "approved" else "write_cancel"
+
+    async def write_execute(state: AgentState) -> dict:
+        text = await write_flow.execute(state.get("pending_action") or {})
+        return {"messages": [AIMessage(content=text)], "pending_action": {}}
+
+    async def write_cancel(state: AgentState, config: RunnableConfig) -> dict:
+        thread_id = str((config.get("configurable") or {}).get("thread_id") or "")
+        text = await write_flow.cancel(state.get("pending_action") or {}, thread_id)
+        return {"messages": [AIMessage(content=text)], "pending_action": {}}
+
     def entry(state: AgentState) -> str:
-        return "commands" if command_of(_last_human_text(state)) else "load_context"
+        text = _last_human_text(state)
+        if write_command_of(text):
+            return "write_prepare"
+        if task_commands is not None and command_of(text):
+            return "commands"
+        return "load_context"
 
     builder = StateGraph(AgentState, context_schema=Context)
     builder.add_node("load_context", load_context)
     builder.add_node("chat", chat)
     builder.add_node("save_memory", save_memory)
+    builder.add_node("write_prepare", write_prepare)
+    entry_targets = ["write_prepare", "load_context"]
+    if write_flow is not None:
+        builder.add_node("write_approval", write_approval)
+        builder.add_node("write_execute", write_execute)
+        builder.add_node("write_cancel", write_cancel)
+        builder.add_conditional_edges("write_prepare", after_write_prepare, ["write_approval", END])
+        builder.add_conditional_edges(
+            "write_approval", after_write_approval, ["write_execute", "write_cancel"]
+        )
+        builder.add_edge("write_execute", END)
+        builder.add_edge("write_cancel", END)
+    else:
+        builder.add_edge("write_prepare", END)
     if task_commands is not None:
         builder.add_node("commands", commands)
-        builder.add_conditional_edges(START, entry, ["commands", "load_context"])
+        entry_targets.append("commands")
         builder.add_edge("commands", END)
-    else:
-        builder.add_edge(START, "load_context")
+    builder.add_conditional_edges(START, entry, entry_targets)
     if researcher is not None:
         builder.add_node("router", router)
         builder.add_node("research", research)

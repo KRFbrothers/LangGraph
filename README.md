@@ -106,7 +106,8 @@ app/
   config.py          Saari settings (env vars se)
   api/               Endpoints: threads, streaming, Google login
   auth/owner.py      API key, Google token aur JWT check
-  graph/             LangGraph: state, graph, router, research, tools
+  graph/             LangGraph: state, graph, router, research, tools, write_flow (/mail, /event)
+  approvals/         Phase 5B: write_actions ledger + Approve/Reject (decide)
   web/search.py      Tavily web search
   rag/               PDF: extract, chunk, embed, storage, search
   drive/             Google Drive folder: list, download, sync
@@ -219,6 +220,37 @@ Is PR se user ko kuch naya nahi dikhta. Bas neeche ka saaman ready hota hai, Pha
 - Dono writers abhi kahin jude nahi hain (na chat ke tools, na koi API). Approve wala raasta 5B mein aayega.
 
 Flag abhi on **mat** karna. On karne ke steps Phase 5 blueprint ke "Security aur verification gate" mein hain.
+
+## Phase 5, PR 5B: /mail aur /event, tumhare Approve ke baad (flag abhi bhi band)
+
+Flag `false` (default) par: `/mail` ya `/event` likhne par bas "Write band hai" aata hai. Na Gemini
+call, na DB row. Baaki sab aaj jaisa.
+
+Flag `true` hone par (5C aur gate ke baad):
+
+1. Test page par likho: `/mail ravi@example.com ko kal ki meeting ka reminder` ya
+   `/event kal 5 baje dentist 30 min`.
+2. Agent ek preview card dikhata hai (To, Subject, Body / Title, Date, Time) aur **ruk jaata hai**.
+   Google ko abhi kuch nahi gaya.
+3. **Approve** dabao: Gmail mein sirf DRAFT banta hai (mail jaata nahi), ya calendar mein event
+   (koi guest nahi). **Reject** dabao: kuch nahi banta.
+4. 15 minute baad Approve = "expire ho gaya", kuch nahi banta. Beech mein naya message bheja to
+   purana Approve band ho jaata hai.
+
+Safety jo code mein hai (prompt mein nahi):
+- Sirf `/mail` aur `/event` se shuru hota hai. LLM ko koi write tool nahi milta; normal chat, PDF,
+  web ya email ka text write shuru nahi kar sakta.
+- Mail ka To address command se Python nikalta hai. Command mein exact 1 email hona chahiye.
+- Har action ki row `langgraph.write_actions` table mein (startup par khud banti hai, hath se SQL
+  nahi). Approve ek atomic claim hai, isliye double-click par bhi Google call ek hi baar.
+- Telegram par buttons 5C mein aayenge. Tab tak Telegram par `/mail` sirf "test page use karo" bolta hai.
+
+API (Android ke liye bhi):
+- `POST /v1/threads/{id}/runs/stream` par `/mail` bhejo: SSE mein `approval_required`
+  `{action_id, kind, preview, expires_at}`, phir `done` `{status: "awaiting_approval"}`.
+- `POST /v1/threads/{id}/runs/resume` body `{"action_id": "...", "decision": "approve" | "reject"}`
+  (owner key ya JWT). Jawab SSE: `token`, phir `done` `{status: "done" | "rejected" | "expired" | ...}`.
+  Galat, purana ya pehle se decide hua action = `409`. Write band = `503`.
 
 ## Phase 3, PR B: Morning brief
 

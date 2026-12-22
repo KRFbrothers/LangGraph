@@ -17,6 +17,11 @@ def get_graph(request: Request):
     return graph
 
 
+def get_approvals(request: Request):
+    """Phase 5B: Approve/Reject service. None = write band (flag off ya table nahi bani)."""
+    return getattr(request.app.state, "approvals", None)
+
+
 def get_docs(request: Request):
     docs = getattr(request.app.state, "docs", None)
     if docs is None:

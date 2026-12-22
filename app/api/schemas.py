@@ -14,6 +14,14 @@ class RunRequest(BaseModel):
     client: Literal["web", "android", "telegram", "api", "job"] = "web"
 
 
+class ResumeRequest(BaseModel):
+    """Phase 5B: /mail ya /event ka Approve ya Reject."""
+
+    action_id: str = Field(pattern=r"^[a-v0-9]{20}$")
+    decision: Literal["approve", "reject"]
+    client: Literal["web", "android", "api"] = "web"
+
+
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant", "system", "tool"]
     content: str
