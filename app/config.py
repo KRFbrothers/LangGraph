@@ -38,6 +38,22 @@ class Settings(BaseSettings):
     jwt_ttl_minutes: int = 60 * 24
     google_client_id: str = ""  # Google Sign-In ke liye (khaali = band)
 
+    # --- Phase 6A: alag Web / Android UI (CORS) ---
+    # Kaunsi websites browser se is backend ko call kar sakti hain. Comma se alag,
+    # jaise "http://localhost:3000,https://my-app.vercel.app". Khaali = CORS band
+    # (aaj jaisa: sirf isi server ka test page aur Telegram/Android app chalte hain).
+    # "*" kabhi nahi chalega (property use hata deti hai). Ye secret nahi hai.
+    cors_allowed_origins: str = ""
+
+    @property
+    def cors_origins(self) -> list[str]:
+        out: list[str] = []
+        for raw in self.cors_allowed_origins.split(","):
+            origin = raw.strip().rstrip("/")  # browser origin ke aakhir mein "/" nahi bhejta
+            if origin and origin != "*" and origin not in out:
+                out.append(origin)
+        return out
+
     # --- Chat ---
     max_history_messages: int = 20
     # Ek run mein graph ke max kitne steps. Loop mein phas jaaye to yahin ruk

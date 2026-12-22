@@ -30,6 +30,11 @@ Server start hote hi (lifespan):
    chat history save nahi karta (20 sawaalon ke test ke liye). Eval graph mein write band.
 12. Telegram bot (TELEGRAM_BOT_TOKEN ho to). Yahan network call nahi hota;
    webhook test page ke "Telegram jodo" button se judta hai.
+13. Phase 6A: threads table (Web/Android sidebar ki list). Na bane to memory wali
+   list (restart par gayab); chat phir bhi chalta hai.
+
+Phase 6A: CORS_ALLOWED_ORIGINS mein origins hon tabhi CORSMiddleware lagta hai
+(sirf wahi origins, "*" kabhi nahi, cookies nahi). Khaali = aaj jaisa, CORS band.
 
 Tests mein graph (aur docs) bahar se diya jaata hai, tab DB touch nahi hota.
 """
@@ -41,6 +46,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from app.api import (
@@ -54,6 +60,7 @@ from app.api import (
 )
 from app.config import Settings, get_settings
 from app.llm.rate_limit import DailyCounter, InMemoryDailyCounter
+from app.threads.store import InMemoryThreadStore
 
 STATIC_DIR = Path(__file__).parent / "static"
 logging.basicConfig(level=logging.INFO)
@@ -261,6 +268,19 @@ def _setup_telegram(settings: Settings, http_client):
     return bot
 
 
+async def _setup_threads(settings: Settings, pool):
+    """Phase 6A: thread list store. Table na bane to memory wali (chat band nahi hota)."""
+    from app.threads.store import PostgresThreadStore, ensure_threads_table
+
+    try:
+        await ensure_threads_table(pool, settings.db_schema)
+    except Exception:  # noqa: BLE001 - list ki wajah se chat band nahi karna
+        log.exception("threads table nahi bani; thread list sirf memory mein rahegi")
+        return InMemoryThreadStore()
+    log.info("Thread list ready (threads table)")
+    return PostgresThreadStore(pool, settings.db_schema)
+
+
 def _setup_scheduler_auth(settings: Settings):
     from app.brief.scheduler_auth import SchedulerAuth
 
@@ -329,6 +349,7 @@ def create_app(
     tasks=None,
     telegram=None,
     approvals=None,
+    thread_store=None,
 ) -> FastAPI:
     settings = settings or get_settings()
 
@@ -352,6 +373,7 @@ def create_app(
             app.state.tasks = tasks
             app.state.telegram = telegram
             app.state.approvals = approvals
+            app.state.thread_store = thread_store or InMemoryThreadStore()
             yield
             return
 
@@ -422,6 +444,7 @@ def create_app(
             )
             app.state.scheduler_auth = _setup_scheduler_auth(settings)
             app.state.telegram = _setup_telegram(settings, http_client)
+            app.state.thread_store = await _setup_threads(settings, pool)
             tools_model = build_chat_model(settings, tools) if tools else None
             app.state.approvals, write_flow, write_off = await _setup_write(
                 settings, pool, http_client, app.state.google, chat_model, app.state.counter
@@ -453,6 +476,18 @@ def create_app(
             await pool.close()
 
     app = FastAPI(title="Fareed ka personal agent", version="0.8.0", lifespan=lifespan)
+    if settings.cors_origins:
+        # Phase 6A: alag Web UI (jaise Vercel) browser se call kar sake.
+        # Sirf listed origins; auth Bearer JWT / X-API-Key header se hota hai, cookies
+        # nahi, isliye allow_credentials=False.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+            allow_credentials=False,
+        )
+        log.info("CORS on: %s", ", ".join(settings.cors_origins))
     app.include_router(routes_threads.router)
     app.include_router(routes_auth.router)
     app.include_router(routes_docs.router)

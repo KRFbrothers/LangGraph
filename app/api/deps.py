@@ -22,6 +22,11 @@ def get_approvals(request: Request):
     return getattr(request.app.state, "approvals", None)
 
 
+def get_thread_store(request: Request):
+    """Phase 6A: thread list. None sirf tab jab app state mein kuch na ho (tests mein bhi hota hai)."""
+    return getattr(request.app.state, "thread_store", None)
+
+
 def get_docs(request: Request):
     docs = getattr(request.app.state, "docs", None)
     if docs is None:
