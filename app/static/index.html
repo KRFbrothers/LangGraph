@@ -306,7 +306,11 @@ document.getElementById('googleCheck').onclick = async () => {
   const r = await fetch('/v1/google/check', { method: 'POST', headers: headers() });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) { googleMsg.textContent = 'Check fail: ' + (body.detail || r.status); return; }
-  googleMsg.textContent = body.ok ? `Sab theek: ${body.email} ka Gmail aur Calendar padh sakte hain.` : body.reason;
+  let msg = body.ok ? `Sab theek: ${body.email} ka Gmail aur Calendar padh sakte hain.` : body.reason;
+  // Phase 5: write_ok null = write band (flag off). true/false = write permission hai ya nahi.
+  if (body.ok && body.write_ok === true) msg += ' Write (Gmail draft, Calendar event) ki permission bhi hai.';
+  if (body.ok && body.write_ok === false) msg += ' ' + body.reason;
+  googleMsg.textContent = msg;
 };
 if (keyInput.value) loadGoogle();
 document.getElementById('saveKey').addEventListener('click', loadGoogle);

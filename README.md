@@ -202,6 +202,21 @@ Ek baar ka setup (sab tum khud karte ho):
 
 Token kabhi revoke karna ho: Google account > Security > Third-party connections > is app ko hatao.
 
+## Phase 5, PR 5A: Google write ki taiyaari (abhi band)
+
+Is PR se user ko kuch naya nahi dikhta. Bas neeche ka saaman ready hota hai, Phase 5B/5C ke liye:
+
+- `GOOGLE_WRITE_ENABLED` (default `false`). Off par sab bilkul aaj jaisa: Google screen sirf 2 read
+  permissions maangti hai, aur writers kuch nahi likh sakte.
+- On par Google screen 4 permissions maangti hai: upar ki 2 + `gmail.compose` (draft) aur
+  `calendar.events` (event). "Google check karo" batata hai ki token mein write permission hai ya nahi.
+- `app/google/gmail_write.py`: sirf Gmail **draft** banata hai. Send ka function hi nahi hai.
+- `app/google/calendar_write.py`: sirf apne calendar mein **event** banata hai. Guests kabhi nahi,
+  `sendUpdates=none`, time IST mein.
+- Dono writers abhi kahin jude nahi hain (na chat ke tools, na koi API). Approve wala raasta 5B mein aayega.
+
+Flag abhi on **mat** karna. On karne ke steps Phase 5 blueprint ke "Security aur verification gate" mein hain.
+
 ## Phase 3, PR B: Morning brief
 
 Roz subah 7:00 baje (IST) app tumhara Gmail aur Calendar padhkar ek chhota brief banata hai:

@@ -169,6 +169,9 @@ class GoogleCheck(BaseModel):
     ok: bool
     email: str | None = None
     reason: str | None = None
+    # Phase 5: None = GOOGLE_WRITE_ENABLED off. True/False = token mein dono
+    # write permissions (gmail.compose, calendar.events) hain ya nahi.
+    write_ok: bool | None = None
 
 
 # --- Phase 3: morning brief ---

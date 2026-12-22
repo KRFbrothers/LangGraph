@@ -137,6 +137,7 @@ def _setup_google(settings: Settings, http_client):
         settings.google_oauth_client_id,
         settings.google_oauth_client_secret.get_secret_value(),
         settings.google_refresh_token.get_secret_value(),
+        write_enabled=settings.google_write_enabled,
     )
     log.info("Google connect ready (refresh token %s)", "hai" if google.connected else "abhi nahi")
     return google, None

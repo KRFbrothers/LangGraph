@@ -107,6 +107,16 @@ class Settings(BaseSettings):
     # Khaali = app khud banata hai: https://<cloud-run-url>/v1/google/callback
     google_oauth_redirect_url: str = ""
 
+    # --- Phase 5: Google write (Gmail draft + Calendar event) ---
+    # false (default) = aaj jaisa read-only: Google screen sirf 2 read permissions
+    # maangti hai, aur writers kuch bhi nahi likh sakte. true tabhi karna jab
+    # Phase 5 ke teeno PR (5A, 5B, 5C) merge ho jaayein aur blueprint ka gate poora ho.
+    google_write_enabled: bool = False
+    # Approve ka button kitne minute tak chalega (Phase 5B/5C mein use hoga).
+    write_approval_ttl_minutes: int = 15
+    # /mail aur /event ke fields nikalne wali Gemini call ka max time (Phase 5B).
+    write_llm_timeout_seconds: float = 25
+
     @property
     def google_oauth_configured(self) -> bool:
         return bool(

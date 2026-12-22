@@ -6,15 +6,18 @@ import jwt
 import pytest
 
 from app.google.oauth import (
+    CALENDAR_EVENTS,
     CALENDAR_READONLY,
+    GMAIL_COMPOSE,
     GMAIL_READONLY,
     GoogleAuthError,
     check_state,
     make_state,
     missing_scopes,
+    scopes_for,
 )
 from app.main import GOOGLE_OFF_NO_CONFIG, _setup_google
-from tests.google_fakes import FakeGoogle
+from tests.google_fakes import ALL4, FakeGoogle
 
 SECRET = "test-secret-test-secret-test-secret"
 
@@ -56,6 +59,35 @@ def test_state_is_not_a_login_token(settings):
 def test_missing_scopes():
     assert missing_scopes({GMAIL_READONLY, CALENDAR_READONLY, "openid"}) == []
     assert missing_scopes({GMAIL_READONLY}) == [CALENDAR_READONLY]
+    # Phase 5: flag on wali list mein write scopes bhi
+    both = {GMAIL_READONLY, CALENDAR_READONLY}
+    assert missing_scopes(both, scopes_for(True)) == [GMAIL_COMPOSE, CALENDAR_EVENTS]
+    assert missing_scopes(both, scopes_for(False)) == []
+
+
+def test_write_flag_default_off(settings):
+    """Default mein write band: setting false, GoogleOAuth read-only, auth URL mein 2 scopes."""
+    assert settings.google_write_enabled is False
+    assert settings.write_approval_ttl_minutes == 15
+    google, _ = FakeGoogle().oauth()
+    assert google.write_enabled is False and google.required_scopes == [GMAIL_READONLY, CALENDAR_READONLY]
+    assert google.has_write_scopes is False
+
+
+async def test_has_write_scopes_needs_flag_and_token():
+    fake = FakeGoogle()
+    fake.refresh_scope = ALL4
+    off, http = fake.oauth("rt-saved")
+    await off.access_token()
+    assert off.has_write_scopes is False  # token mein hain, par flag off
+    on, _ = fake.oauth("rt-saved", write_enabled=True)
+    assert on.has_write_scopes is False  # abhi token liya hi nahi
+    await on.access_token()
+    assert on.has_write_scopes is True
+    fake.refresh_scope = f"{GMAIL_READONLY} {CALENDAR_READONLY} {GMAIL_COMPOSE}"
+    await on.access_token(force=True)
+    assert on.has_write_scopes is False  # calendar.events missing
+    await http.aclose()
 
 
 async def test_exchange_code():
@@ -115,3 +147,6 @@ def test_setup_google_reasons(settings):
     assert reason is None and not google.connected
     full = both.model_copy(update={"google_refresh_token": SecretStr(" rt \n")})
     assert _setup_google(full, None)[0].connected
+    assert _setup_google(full, None)[0].write_enabled is False  # default off
+    on = full.model_copy(update={"google_write_enabled": True})
+    assert _setup_google(on, None)[0].write_enabled is True
