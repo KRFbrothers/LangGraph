@@ -661,3 +661,12 @@ def test_test_page_has_telegram_section(settings, make_graph):
     with TestClient(create_app(settings=settings, graph=graph)) as c:
         html = c.get("/").text
     assert "Telegram jodo" in html and "/v1/telegram/connect" in html
+
+
+def test_answer_timeout_is_below_telegram_webhook_retry():
+    """Telegram ~60s par webhook dobara bhejta hai; hum usse pehle jawab bhejein."""
+    from app.telegram.bot import ANSWER_TIMEOUT
+
+    assert ANSWER_TIMEOUT == 50.0
+    bot = TelegramBot(TelegramAPI(TOKEN, None), 1, "s")
+    assert bot._answer_timeout == ANSWER_TIMEOUT < 60

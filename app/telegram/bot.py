@@ -48,7 +48,10 @@ SLOW_WITH_SOURCES_TEXT = (
     "Jawab likhne mein bahut der lag gayi, isliye rok diya. "
     "Par search mein ye mila, inhe khol kar dekh sakte ho:"
 )
-ANSWER_TIMEOUT = 90.0  # seconds; isse zyada laga to rok do (agla message atka na rahe)
+# seconds; isse zyada laga to rok do (agla message atka na rahe).
+# Telegram webhook ka jawab ~60s mein na mile to wahi update dobara bhejta hai.
+# Isliye 50s ke andar hi jawab (ya search ke links) bhej do, duplicate retry na aaye.
+ANSWER_TIMEOUT = 50.0
 ONLY_TEXT = "Abhi main sirf text message samajhta hoon."
 LOCAL_COMMANDS = ("/start", "/help", "/brief", "/id")
 

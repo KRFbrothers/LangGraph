@@ -113,6 +113,63 @@ async def test_download_stops_when_too_big():
     await http.aclose()
 
 
+async def test_download_retries_once_on_401():
+    """Download ke beech token expire (401): ek baar naya token lekar file mil jaaye."""
+    calls = []
+
+    def handler(req):
+        calls.append(req.headers["authorization"])
+        if len(calls) == 1:
+            return httpx.Response(401, text="expired")
+        return httpx.Response(200, content=b"%PDF-1.4 data")
+
+    drive, creds, http = make_client(handler)
+    assert await drive.download("f", 10_000) == b"%PDF-1.4 data"
+    await http.aclose()
+    assert calls == ["Bearer tok1", "Bearer tok2"] and creds.refreshes == 2
+
+
+async def test_download_second_401_is_drive_error():
+    def handler(req):
+        return httpx.Response(401, text="expired")
+
+    drive, creds, http = make_client(handler)
+    with pytest.raises(DriveError, match="401"):
+        await drive.download("f", 10_000)
+    await http.aclose()
+    assert creds.refreshes == 2  # sirf ek baar dobara, loop nahi
+
+
+class _BrokenStream(httpx.AsyncByteStream):
+    """Thoda data bhejo, phir connection tod do (beech stream mein network error)."""
+
+    async def __aiter__(self):
+        yield b"%PDF-1.4 aadha"
+        raise httpx.ReadError("connection toota")
+
+
+async def test_download_network_error_mid_stream_is_drive_error():
+    def handler(req):
+        return httpx.Response(200, stream=_BrokenStream())
+
+    drive, _, http = make_client(handler)
+    with pytest.raises(DriveError, match="pahunch nahi paaye"):
+        await drive.download("f", 10_000)
+    await http.aclose()
+
+
+async def test_network_error_on_api_call_is_drive_error():
+    def handler(req):
+        raise httpx.ConnectTimeout("slow")
+
+    drive, _, http = make_client(handler)
+    with pytest.raises(DriveError, match="pahunch nahi paaye"):
+        await drive.list_pdfs("FOLDER123456")
+    with pytest.raises(DriveError, match="pahunch nahi paaye"):
+        await drive.download("f", 10_000)
+    await http.aclose()
+
+
 def test_setup_drive_reasons(settings):
     assert "PDF feature band" in _setup_drive(settings, None, None)[1]
     assert "DRIVE_FOLDER_ID" in _setup_drive(settings, object(), None)[1]
