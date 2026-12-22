@@ -94,3 +94,14 @@ async def test_finish_and_bad_id_rejected_by_db(pool):
     assert (await store.finish("g" * 20, ok=True, result="draft9")).result == "draft9"
     with pytest.raises(Exception):  # CHECK constraint: sirf a-v + 0-9
         await make(store, "Z" * 20, thread=THREAD + "-3")
+
+
+async def test_set_telegram_saves_message_id_and_close_returns_it(pool):
+    # Phase 5C: preview ka message id ledger mein, taaki naye message par buttons hata sakein.
+    store = PostgresApprovalStore(pool)
+    await make(store, "t" * 20)
+    row = await store.set_telegram("t" * 20, 777, 501)
+    assert (row.tg_chat_id, row.tg_message_id, row.status) == (777, 501, "pending")
+    assert await store.set_telegram("u" * 20, 777, 502) is None  # row hi nahi
+    closed = await store.close_pending(THREAD)
+    assert [(r.tg_chat_id, r.tg_message_id, r.status) for r in closed] == [(777, 501, "superseded")]

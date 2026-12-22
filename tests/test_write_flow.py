@@ -27,7 +27,6 @@ from app.graph.write_flow import (
     NEED_WHEN,
     NO_SCOPE,
     ONE_EMAIL,
-    TELEGRAM_LATER,
     WRITE_OFF,
     parse_json_reply,
     write_command_of,
@@ -266,11 +265,13 @@ async def test_normal_chat_mail_request_never_writes():
     assert open_approval(await rig.graph.aget_state(CFG)) is None
 
 
-async def test_telegram_waits_for_5c():
+async def test_telegram_uses_same_approval_path():
+    # Phase 5C: Telegram se bhi wahi interrupt, aur ledger mein client "telegram".
     rig = Rig(MAIL_JSON)
     out = await send(rig, MAIL, client="telegram")
-    assert last_text(out) == TELEGRAM_LATER
-    assert rig.store.rows == {} and rig.llm_calls == 0
+    assert "__interrupt__" in out and rig.google_calls == 0
+    row = await rig.store.get(out["__interrupt__"][0].value["action_id"])
+    assert row.status == "pending" and row.client == "telegram"
 
 
 async def test_missing_write_scope_stops_before_interrupt():

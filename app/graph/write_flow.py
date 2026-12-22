@@ -6,7 +6,7 @@
 Simple shabdon mein:
 - Sirf /mail ya /event se shuru hota hai. Normal chat, PDF, web ya email ka text
   kabhi write shuru nahi kar sakta. LLM ko koi write tool milta hi nahi.
-- write_prepare: flag, Telegram, permission check. Phir 1 Gemini call jo sirf
+- write_prepare: flag aur permission check. Phir 1 Gemini call jo sirf
   tumhari command + aaj ki date padhti hai (PDF, web, memory kuch nahi), aur
   fields JSON mein deti hai. Python sab fields check karta hai. Kuch missing ho to
   seedha poochta hai, ledger row nahi banti.
@@ -19,6 +19,8 @@ Simple shabdon mein:
 - write_execute: ledger approved -> executing (atomic), phir Google call, phir done/failed.
   Payload hash dobara milaya jaata hai: Google ko wahi jaata hai jo preview mein dikha.
 - Jawab Python template se banta hai, Gemini se nahi (jaldi aur pakka).
+- Phase 5C: Telegram par bhi yahi raasta. Preview ke saath Approve/Reject buttons
+  bot dikhata hai (dekho app/telegram/approvals.py), aur click wahi decide() chalata hai.
 
 Gmail: sirf draft. Code mein send ka koi raasta nahi. Calendar: guests kabhi nahi.
 """
@@ -50,10 +52,6 @@ DEFAULT_EVENT_MINUTES = 30  # time likha par duration nahi = 30 min (blueprint k
 EMAIL_FIND = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 WRITE_OFF = "Write band hai (GOOGLE_WRITE_ENABLED=false). Kuch nahi bana."
-TELEGRAM_LATER = (
-    "Telegram par Approve/Reject buttons abhi nahi hain (agla update). "
-    "Abhi test page par /mail ya /event likho. Kuch nahi bana."
-)
 NO_SCOPE = (
     "Gmail draft aur Calendar event ki permission nahi hai. Test page par dobara "
     "'Google connect karo', chaaron box tick karo, aur naya token Cloud Run mein daalo. "
@@ -273,8 +271,6 @@ class WriteFlow:
         """(jawab, pending_action). jawab None = approval chahiye (pending_action bhara hai)."""
         cmd = write_command_of(text)
         rest = _rest(text)
-        if client == "telegram":
-            return TELEGRAM_LATER, {}
         if not rest:
             return ("Command ke baad baat bhi likho. "
                     + (MAIL_HINT if cmd == "/mail" else EVENT_HINT)), {}

@@ -95,6 +95,8 @@ class ApprovalStore(Protocol):
     async def finish(self, action_id: str, *, ok: bool, result: str | None = None,
                      error: str | None = None) -> WriteAction | None: ...
     async def close_pending(self, thread_id: str) -> list[WriteAction]: ...
+    async def set_telegram(self, action_id: str, chat_id: int,
+                           message_id: int) -> WriteAction | None: ...
 
 
 class InMemoryApprovalStore:
@@ -167,6 +169,12 @@ class InMemoryApprovalStore:
             for r in list(self.rows.values())
             if r.thread_id == thread_id and r.status == "pending"
         ]
+
+    async def set_telegram(self, action_id, chat_id, message_id):
+        row = self.rows.get(action_id)
+        if row is None:
+            return None
+        return self._set(row, tg_chat_id=chat_id, tg_message_id=message_id)
 
 
 def create_table_sql(schema: str) -> list[sql.Composed]:
@@ -255,6 +263,11 @@ class PostgresApprovalStore:
             "UPDATE {} SET status = 'superseded', decided_at = now(), decided_via = 'system' "
             "WHERE thread_id = %s AND status = 'pending' RETURNING {}"
         ).format(t, _COLS)
+        # Phase 5C: Telegram preview ka message id, taaki baad mein uske buttons hata sakein.
+        # Status nahi badalta, isliye ye approve/reject ke rules ko chhoota nahi.
+        self._set_tg = sql.SQL(
+            "UPDATE {} SET tg_chat_id = %s, tg_message_id = %s WHERE action_id = %s RETURNING {}"
+        ).format(t, _COLS)
 
     async def _one(self, query, params) -> WriteAction | None:
         async with self._pool.connection() as conn:
@@ -301,3 +314,6 @@ class PostgresApprovalStore:
             cur = conn.cursor(row_factory=dict_row)
             await cur.execute(self._close, (thread_id,))
             return [WriteAction(**r) for r in await cur.fetchall()]
+
+    async def set_telegram(self, action_id, chat_id, message_id):
+        return await self._one(self._set_tg, (chat_id, message_id, action_id))

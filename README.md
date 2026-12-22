@@ -226,7 +226,7 @@ Flag abhi on **mat** karna. On karne ke steps Phase 5 blueprint ke "Security aur
 Flag `false` (default) par: `/mail` ya `/event` likhne par bas "Write band hai" aata hai. Na Gemini
 call, na DB row. Baaki sab aaj jaisa.
 
-Flag `true` hone par (5C aur gate ke baad):
+Flag `true` hone par (neeche wala gate poora hone ke baad):
 
 1. Test page par likho: `/mail ravi@example.com ko kal ki meeting ka reminder` ya
    `/event kal 5 baje dentist 30 min`.
@@ -243,7 +243,12 @@ Safety jo code mein hai (prompt mein nahi):
 - Mail ka To address command se Python nikalta hai. Command mein exact 1 email hona chahiye.
 - Har action ki row `langgraph.write_actions` table mein (startup par khud banti hai, hath se SQL
   nahi). Approve ek atomic claim hai, isliye double-click par bhi Google call ek hi baar.
-- Telegram par buttons 5C mein aayenge. Tab tak Telegram par `/mail` sirf "test page use karo" bolta hai.
+- Telegram (Phase 5C): `/mail` ya `/event` par preview ke neeche **Approve** aur **Reject** buttons
+  aate hain. Click sirf tumhara (TELEGRAM_OWNER_ID), private chat mein maana jaata hai, aur wahi
+  atomic claim chalta hai jo test page par. Do baar jaldi tap = ek hi draft/event, doosre tap par
+  "Pehle hi ho chuka". Naya message bheja to purane buttons hat jaate hain aur purana Approve kuch
+  nahi karta. Buttons ke click Telegram tabhi bhejta hai jab deploy ke baad test page par
+  "Telegram jodo" ek baar dabaya ho.
 
 API (Android ke liye bhi):
 - `POST /v1/threads/{id}/runs/stream` par `/mail` bhejo: SSE mein `approval_required`
@@ -338,6 +343,7 @@ Agent se phone par Telegram mein baat karo. Bot sirf tumhari baat sunta hai (tum
 baaki sab ko chup-chaap ignore karta hai. Groups mein kaam nahi karta.
 
 Commands: `/task`, `/tasks`, `/done`, `/note`, `/notes` (same jaise test page par), `/brief` (aaj ka brief), `/id`, `/help`.
+Write on ho (`GOOGLE_WRITE_ENABLED=true`) to `/mail` aur `/event` bhi, Approve/Reject buttons ke saath (upar dekho).
 Baaki kuch bhi likho to normal chat (PDF, web search sab).
 Roz subah Cloud Scheduler wala brief Telegram par bhi aata hai (`TELEGRAM_SEND_BRIEF=false` se band).
 
@@ -360,7 +366,7 @@ Ek secret header check hota hai jo token se banta hai, to koi aur is URL par fak
 
 - Phase 2 (ye PR): PDF upload + search. Baaki: web search, router, 20-sawaal wali eval list
 - Phase 3: Gmail + Calendar morning brief (Cloud Scheduler se roz 7 baje), notes/tasks/follow-ups
-- Phase 4: Telegram bot (chat, commands, brief: ho gaya). Baaki: Approve/Reject buttons
+- Phase 4: Telegram bot (chat, commands, brief: ho gaya). Approve/Reject buttons Phase 5C mein aaye
 - Phase 5: Google Drive folder sync, Dua AI ke liye clean API
 
 ## Secrets ka rule
