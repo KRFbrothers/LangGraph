@@ -1,0 +1,68 @@
+# Har PR aur main par push hone par tests apne aap chalte hain.
+# Koi secret nahi chahiye: tests fake model aur local Postgres se chalte hain,
+# asli Gemini, Supabase ya internet nahi.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"  # Dockerfile wala version
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+
+  postgres:
+    # *_pg.py tests: asli Postgres + pgvector par tables aur queries.
+    # TEST_DATABASE_URL na ho to ye tests skip hote hain, isliye yahan set hai.
+    name: Postgres tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      # Supabase mein "extensions" schema pehle se hota hai (pgvector wahin).
+      # Saade Postgres mein nahi, isliye pehle bana do.
+      - run: psql "$TEST_DATABASE_URL" -c "CREATE SCHEMA IF NOT EXISTS extensions;"
+      - run: pytest -q tests/test_pg_repo.py tests/test_daily_usage_pg.py tests/test_tasks_pg.py tests/test_brief_store_pg.py
